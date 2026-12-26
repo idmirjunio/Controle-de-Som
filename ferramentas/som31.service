@@ -1,0 +1,18 @@
+[Unit]
+Description=Caixa de som — 3.1 e estéreo direto
+After=pipewire.service wireplumber.service
+BindsTo=pipewire.service
+PartOf=pipewire.service
+
+[Service]
+Type=simple
+Environment=LADSPA_PATH=%h/.local/lib/som31
+Environment=SOM31_PANEL=%t/som31/painel.bin
+ExecStartPre=/usr/bin/python3 -B %h/.local/lib/som31/audio.py
+ExecStart=%h/.local/lib/som31/som31-perfis
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=pipewire.service

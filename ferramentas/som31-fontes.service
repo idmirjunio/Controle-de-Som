@@ -1,0 +1,14 @@
+[Unit]
+Description=Som 3.1 — detectar reprodução multicanal
+After=som31.service pipewire-pulse.service
+PartOf=som31.service
+BindsTo=som31.service
+
+[Service]
+ExecStart=/usr/bin/python3 -B %h/.local/lib/som31/fontes.py
+NoNewPrivileges=yes
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=som31.service

@@ -1,0 +1,62 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "1. Depurar serviço real (anexar)",
+      "type": "debugpy",
+      "request": "attach",
+      "connect": {
+        "host": "127.0.0.1",
+        "port": 5678
+      },
+      "justMyCode": true,
+      "subProcess": false,
+      "preLaunchTask": "Controle de Som: ativar depuração",
+      "postDebugTask": "Controle de Som: restaurar serviço normal",
+      "pathMappings": [
+        {
+          "localRoot": "${workspaceFolder}/app",
+          "remoteRoot": "${env:HOME}/.local/lib/som31"
+        }
+      ]
+    },
+    {
+      "name": "2. Depurar desde a inicialização",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "/usr/bin/python3",
+      "program": "${workspaceFolder}/app/controle/controle.py",
+      "args": [
+        "mostrar"
+      ],
+      "pythonArgs": [
+        "-B",
+        "-Xfrozen_modules=off"
+      ],
+      "cwd": "${workspaceFolder}/app/controle",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "subProcess": false,
+      "preLaunchTask": "Controle de Som: parar painel para depuração",
+      "postDebugTask": "Controle de Som: restaurar serviço normal"
+    },
+    {
+      "name": "3. Anexar ao serviço já preparado",
+      "type": "debugpy",
+      "request": "attach",
+      "connect": {
+        "host": "127.0.0.1",
+        "port": 5678
+      },
+      "justMyCode": true,
+      "subProcess": false,
+      "postDebugTask": "Controle de Som: restaurar serviço normal",
+      "pathMappings": [
+        {
+          "localRoot": "${workspaceFolder}/app",
+          "remoteRoot": "${env:HOME}/.local/lib/som31"
+        }
+      ]
+    }
+  ]
+}
