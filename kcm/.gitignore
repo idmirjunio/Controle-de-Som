@@ -1,0 +1,4 @@
+/build/
+/sdk/
+__pycache__/
+/build-debug/

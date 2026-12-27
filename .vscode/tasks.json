@@ -1,0 +1,157 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "KCM · compilar para depuração",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": [
+        "ferramentas/depurar.sh"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$gcc",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "KCM · validar ponto de parada no GDB",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": [
+        "ferramentas/verificar-debug.sh"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Equalizador · compilar teste",
+      "type": "process",
+      "command": "/usr/bin/cmake",
+      "args": [
+        "--build",
+        "kcm/build-debug",
+        "--target",
+        "test-eq"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$gcc",
+      "dependsOn": "KCM · compilar para depuração"
+    },
+    {
+      "label": "KCM · compilar versão de instalação",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": [
+        "kcm/build.sh"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "KCM · instalar e atualizar controlador",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": [
+        "kcm/build.sh",
+        "install"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "KCM · abrir versão instalada",
+      "type": "process",
+      "command": "/usr/bin/systemsettings",
+      "args": [
+        "kcm_som31",
+        "--args",
+        "mixer"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "KCM · testar projeto e motor isolados",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": [
+        "ferramentas/testar.sh"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$gcc",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Motor PipeWire · compilar",
+      "type": "process",
+      "command": "/bin/bash",
+      "args": [
+        "ferramentas/nativo/compilar.sh"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Controle de som · estado",
+      "type": "process",
+      "command": "${env:HOME}/.local/lib/som31/nativo/som31-ctrl",
+      "args": [
+        "estado"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Controle de som · acompanhar registros",
+      "type": "process",
+      "command": "/usr/bin/journalctl",
+      "args": [
+        "--user",
+        "-u",
+        "som31.service",
+        "-u",
+        "som31-controle.service",
+        "-n",
+        "35",
+        "-f"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "YouTube Music · abrir com Wheels",
+      "type": "process",
+      "command": "${env:HOME}/.local/lib/som31/iniciar-youtube",
+      "args": [],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -3,7 +3,4 @@ __pycache__/
 /.sdk/
 /ferramentas/nativo/build/
 /tests/*.png
-/app/yt-wheels/
-/app/controle/lib/*
-!/app/controle/lib/nativmix/
 *.tar.gz

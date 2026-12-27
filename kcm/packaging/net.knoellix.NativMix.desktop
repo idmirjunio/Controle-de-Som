@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Controle de Som 3.1
+Exec=systemsettings kcm_som31 --args mixer
+Icon=audio-card
+Terminal=false
+NoDisplay=true
+StartupNotify=true
+X-KDE-AliasFor=systemsettings

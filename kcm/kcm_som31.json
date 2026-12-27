@@ -1,0 +1,12 @@
+{
+  "KPlugin": {
+    "Name": "Controle de Som 3.1",
+    "Description": "Ajustar o mixer, o equalizador, as controladoras MIDI e o Arduino",
+    "Icon": "audio-card",
+    "License": "GPL-3.0-or-later",
+    "Version": "2.0"
+  },
+  "X-KDE-System-Settings-Parent-Category": "input-devices",
+  "X-KDE-Weight": 201,
+  "X-KDE-Keywords": "Som,3.1,caixas,Mixer,Equalizador,PipeWire,Subwoofer,Arduino,USB,MIDI,Starlight,Knobs,Wheels,YouTube Music,Detented"
+}

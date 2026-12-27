@@ -1,0 +1,45 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "KCM · Configurações do Sistema (C++ / GDB)",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "KCM · compilar para depuração",
+      "program": "/usr/bin/systemsettings",
+      "args": ["kcm_som31", "--args", "mixer"],
+      "cwd": "${workspaceFolder}/kcm",
+      "environment": [
+        {"name": "QT_PLUGIN_PATH", "value": "${workspaceFolder}/kcm/build-debug/bin"},
+        {"name": "QML_DISABLE_DISK_CACHE", "value": "1"}
+      ],
+      "MIMode": "gdb",
+      "miDebuggerPath": "${workspaceFolder}/ferramentas/kcm-gdb",
+      "externalConsole": false,
+      "stopAtEntry": false,
+      "setupCommands": [
+        {"text": "-gdb-set breakpoint pending on"},
+        {"text": "-gdb-set debuginfod enabled off", "ignoreFailures": true},
+        {"text": "-enable-pretty-printing", "ignoreFailures": true}
+      ]
+    },
+    {
+      "name": "KCM · Interface (QML)",
+      "type": "qml",
+      "request": "launch",
+      "program": "${workspaceFolder}/ferramentas/kcm-qml",
+      "preLaunchTask": "KCM · compilar para depuração",
+      "buildDirs": ["${workspaceFolder}/kcm/build-debug"]
+    },
+    {
+      "name": "Equalizador · teste isolado (C++ / GDB)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/kcm/build-debug/bin/test-eq",
+      "cwd": "${workspaceFolder}/kcm",
+      "preLaunchTask": "Equalizador · compilar teste",
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb"
+    }
+  ]
+}

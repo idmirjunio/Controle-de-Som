@@ -1,29 +1,46 @@
-# Controle de Som
+# Controle de Som 3.1
 
-Mixer, equalizador e controles MIDI para a instalação Som31 no Kubuntu.
-Abra `Controle de Som.code-workspace` para editar o projeto.
+O Controle de Som é um módulo das **Configurações do Sistema** do KDE Plasma 6. O menu abre diretamente o KCM. Os controles físicos e os filtros de áudio continuam ativos ao fechar a janela.
 
-| Diretório | Conteúdo |
+[Guia do Mixer, MIDI e Wheels](docs/Controladoras/Guia.md) · [Controles Detented](docs/Detented-Adaptativo/Guia.md) · [Instalação e operação](kcm/README.md)
+
+## Depurar no VS Code
+
+Abra [Controle de Som KCM.code-workspace](kcm/Controle%20de%20Som%20KCM.code-workspace) ou a pasta raiz do projeto. A workspace da Área de Trabalho abre a mesma raiz. Os perfis e as tarefas estão em `.vscode/`. Se o editor já estava aberto durante a atualização, use **Desenvolvedor → Recarregar Janela**.
+
+1. Em [kcm.cpp](kcm/kcm.cpp), coloque um ponto de parada na condição que consulta `socket.state()` dentro de `SomModule::open()`.
+2. Em **Executar e Depurar**, selecione **KCM · Configurações do Sistema (C++ / GDB)** e pressione **F5**. A compilação Debug ocorre antes da abertura. O GDB registra o ponto como pendente até o KDE carregar o plugin.
+3. Ao parar, inspecione as variáveis ou a pilha. Pressione **F5** para continuar. Para acompanhar um evento de interface, coloque um ponto em `SomModule::send()` e troque de aba.
+4. Para depurar a interface, escolha **KCM · Interface (QML)**. Em [main.qml](kcm/ui/main.qml), coloque um ponto na função `showPage(i)`. Pressione **F5** e clique em outra aba. Encerre a janela de teste ao terminar.
+
+As duas opções abrem uma instância das Configurações do Sistema com D-Bus próprio. O KDE carrega `kcm/build-debug/bin/plasma/kcms/systemsettings/kcm_som31.so`. O plugin instalado permanece intacto. **O controlador de som é o da sessão atual**. Mudar volumes ou perfis pela janela de depuração tem efeito real. Para testar com áudio e configurações temporários use **KCM · testar projeto e motor isolados**.
+
+A extensão C/C++ da Microsoft fornece `cppdbg`. A extensão Qt QML fornece o depurador de QML. A tarefa **KCM · validar ponto de parada no GDB** verifica automaticamente a origem do plugin e o ponto de parada, sem usar a sessão de áudio.
+
+## Compilar e verificar
+
+Execute a partir da raiz do repositório.
+
+| Objetivo | Comando |
 |---|---|
-| `app/` | Arquivos da aplicação, painel Python em `controle/` e adaptações do NativMix. |
-| `ferramentas/` | Instalador para desenvolvimento, depuração do serviço, unidades systemd de referência e fontes C em `nativo/`. O README dessa pasta registra a arquitetura e os caminhos da instalação original. |
-| `tests/` | Testes do processamento de áudio, dos controles e da interface. |
-| `docs/` | Guias dos controles adaptativos e das controladoras. |
+| Compilar o plugin e o suporte à depuração QML | `bash ferramentas/depurar.sh` |
+| Verificar o breakpoint no KDE sem abrir uma janela visível | `bash ferramentas/verificar-debug.sh` |
+| Compilar o motor e executar os testes do projeto | `bash ferramentas/testar.sh` |
+| Preparar a versão de instalação do KCM e do controlador | `bash kcm/build.sh` |
+| Atualizar o KCM e o controlador instalados | `bash kcm/build.sh install` |
 
-## Desenvolver e testar
+O projeto requer um ambiente Plasma 6 com o motor Som31 já configurado para a instalação. Consulte as [dependências do KCM](kcm/README.md) e as [ferramentas do motor e do depurador](ferramentas/README.md). A instalação nativa e a inicialização da sessão dispensam Python. Os testes de integração e de processamento de sinais usam Python 3 e NumPy.
 
-1. Edite o código em `app/` ou `ferramentas/nativo/`.
-2. Em **Terminal → Executar tarefa**, escolha **Controle de Som: testar projeto**. A tarefa compila o motor e executa os dois testes de áudio com configurações temporárias.
-3. Para experimentar no equipamento, execute **Controle de Som: instalar e reiniciar serviços**. Essa tarefa repete os testes, atualiza os arquivos em `~/.local/lib/som31` e reinicia os três serviços do usuário. Há uma breve interrupção do áudio. Os arquivos substituídos ficam em `~/.local/state/som31/backups/`.
-4. Para depurar o serviço instalado, selecione **1. Depurar serviço real (anexar)** após instalar a revisão que deseja investigar. Os breakpoints apontam para a cópia do projeto.
+## Onde alterar
 
-Pelo terminal, execute `bash ferramentas/testar.sh` ou `/usr/bin/python3 ferramentas/instalar.py`.
-O instalador atualiza uma instalação Som31 existente com as rotas e serviços já configurados.
+| Local | Responsabilidade |
+|---|---|
+| `kcm/kcm.cpp`, `kcm/ui/`, `kcm/kcm_som31.json` | Módulo C++/QML, interface e registro no KDE |
+| `kcm/controller.cpp`, `audio.cpp`, `eq.cpp`, `midi.cpp`, `player.cpp` | Controlador da sessão, perfis, áudio, MIDI, Arduino e player |
+| `kcm/packaging/` | Atualização, unidades systemd de referência, atalhos e lançador do player |
+| `ferramentas/nativo/` | Código C do motor PipeWire e dos dois filtros LADSPA |
+| `tests/`, `kcm/tests/` | Testes de processamento de sinais, controle, comunicação e interface |
 
-## Dependências
+## Licença
 
-A compilação usa GCC, cabeçalhos PipeWire, SPA e LADSPA e a biblioteca PipeWire 0.3. Em Kubuntu os pacotes de desenvolvimento são `libpipewire-0.3-dev`, `libspa-0.2-dev` e `ladspa-sdk`. O compilador procura os cabeçalhos em `.sdk/` quando presente ou em `/usr/include`. A variável `SOM31_INCLUDE` permite selecionar outro diretório.
-
-Use o Python do sistema com NumPy e PyQt6. O painel também usa as bibliotecas MIDI, serial e PulseAudio (`python3-mido`, `python3-rtmidi`, `python3-serial`, `python3-pulsectl`). Esta cópia de desenvolvimento inclui as dependências Python da instalação e os cabeçalhos do SDK como arquivos locais ignorados pelo Git. Em um novo clone, instale os pacotes correspondentes.
-
-A integração com o player usa também os módulos Python `dbus` e `websockets`. A integração Wheels usa o Flatpak e os recursos locais da instalação existente. As configurações de usuário em `~/.config/som31` são mantidas pelo aplicativo.
+GPL-3.0 ou posterior. O mixer e os controles incluem adaptações do [NativMix 1.1.4](https://github.com/knoellix/NativMix/tree/v1.1.4), de Christian Möllmann (knoelliX). Consulte [COPYING](COPYING).

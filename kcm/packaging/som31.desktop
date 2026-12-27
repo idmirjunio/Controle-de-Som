@@ -1,0 +1,33 @@
+[Desktop Entry]
+Type=Application
+Name=Controle de Som 3.1
+GenericName=Controle de volume e equalizador
+Comment=Controlar aplicativos, caixas, perfis, MIDI e Arduino nas Configurações do Sistema
+Exec=systemsettings kcm_som31 --args mixer
+Icon=audio-card
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;Qt;KDE;
+Keywords=Som;NativMix;MIDI;Starlight;Knobs;Mixer;Estéreo;Verde;Rosa;Equalizador;Graves;Caixas;Subwoofer;Cinema;Música;Wheels;YouTube;
+StartupNotify=true
+X-KDE-AliasFor=systemsettings
+Actions=Mixer;Equalizador;Controles;Wheels;Youtube;
+
+[Desktop Action Mixer]
+Name=Mixer
+Exec=systemsettings kcm_som31 --args mixer
+
+[Desktop Action Equalizador]
+Name=Equalizador
+Exec=systemsettings kcm_som31 --args eq
+
+[Desktop Action Controles]
+Name=Controles MIDI
+Exec=systemsettings kcm_som31 --args midi
+
+[Desktop Action Wheels]
+Name=Wheels
+Exec=systemsettings kcm_som31 --args wheels
+
+[Desktop Action Youtube]
+Name=YouTube Music
+Exec=systemsettings kcm_som31 --args youtube

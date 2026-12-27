@@ -1,0 +1,9 @@
+{
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/kcm/build-debug/compile_commands.json",
+  "C_Cpp.default.compilerPath": "/usr/bin/g++",
+  "C_Cpp.default.cppStandard": "c++20",
+  "files.exclude": {
+    "**/__pycache__": true, "**/*.pyc": true, "**/.sdk": true,
+    "**/build": true, "**/build-debug": true, "**/kcm/sdk": true
+  }
+}

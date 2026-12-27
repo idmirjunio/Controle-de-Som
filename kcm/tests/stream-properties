@@ -1,0 +1,3 @@
+[stream-properties]
+Audio/Sink:media.name:Som\s3.1={"channelVolumes":[1.000000, 1.000000, 1.000000, 1.000000, 1.000000, 1.000000], "channelMap":["FL", "FR", "FC", "LFE", "RL", "RR"]}
+Audio/Sink:media.name:Estéreo\sdireto={"channelVolumes":[0.857367, 0.857367], "volume":1.000000, "channelMap":["FL", "FR"], "mute":false}

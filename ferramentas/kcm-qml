@@ -1,0 +1,16 @@
+#!/bin/bash
+# Qt QML for VS Code supplies its own loopback port and waits for the engine.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/../kcm/build-debug/bin"
+[[ ${1:-} =~ ^-qmljsdebugger=host:(localhost|127\.0\.0\.1),port:[0-9]+,block,services:[a-zA-Z0-9,]+$ ]] || {
+    echo 'Inicie pelo perfil de depuração QML do VS Code.' >&2; exit 2
+}
+# Qt requires a numeric address here. A hostname can cause it to bind all interfaces.
+debug="${1/host:localhost/host:127.0.0.1}"
+test -s som31_qml_debug.so
+test -s plasma/kcms/systemsettings/kcm_som31.so
+unset DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE
+# Use the loader option to confine the Qt debug support to this host process.
+exec dbus-run-session -- env QT_PLUGIN_PATH="$PWD" QML_DISABLE_DISK_CACHE=1 \
+    /usr/bin/ld.so --preload ./som31_qml_debug.so /usr/bin/systemsettings \
+    "$debug" kcm_som31 --args mixer

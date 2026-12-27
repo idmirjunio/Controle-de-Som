@@ -1,0 +1,6 @@
+#!/bin/sh
+# Som31 • continua usando a versão original em caso de atualização.
+if [ "$(readlink -f /var/lib/flatpak/app/com.github.th_ch.youtube_music/current/active/files)" = "/var/lib/flatpak/app/com.github.th_ch.youtube_music/x86_64/master/398256d863621c04bb232865e75f10bdac0754ff8faccc96d83aeedc663028fa/files" ] && [ -f "$HOME/.local/lib/som31/yt-wheels/files/lib/com.github.th_ch.youtube_music/resources/app.asar" ]; then
+  exec /usr/bin/flatpak run --no-documents-portal --app-path="$HOME/.local/lib/som31/yt-wheels/files" com.github.th_ch.youtube_music "$@"
+fi
+exec /usr/bin/flatpak run com.github.th_ch.youtube_music "$@"

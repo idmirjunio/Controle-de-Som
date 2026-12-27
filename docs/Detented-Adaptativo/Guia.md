@@ -1,48 +1,48 @@
-# Detented de graves, médios e agudos
+# Controles Detented de graves, médios e agudos
 
-Versão instalada e testada em 26/12/2026.
+Use um knob **Detented** para ajustar o ganho de uma faixa no Mixer. A posição central equivale a 0 dB. Um clique duplo no disco leva o ganho de volta ao centro.
 
-## Configurar
+## Configurar um canal
 
-1. Abra Controle de Som → Knobs.
-2. Clique no tipo de um canal existente ou em + Canal.
-3. Escolha Detented. Em Faixa, selecione Graves, Médios ou Agudos. A opção Banda específica do EQ permanece disponível.
-4. Escolha Fixo ou Adaptativo, marque os alto-falantes e salve.
-5. Use o knob com o mouse ou associe um controle MIDI. O centro é 0 dB e o mínimo é −12 dB. O máximo varia conforme a faixa e as caixas selecionadas.
+1. Abra **Controle de Som 3.1** nas Configurações do Sistema. Em **Equalizador** (Ctrl+2), escolha a saída e, se estiver em 3.1, o modo **Música** ou **Cinema**.
+2. Em **Mixer** (Ctrl+1), selecione a mixagem. Use um canal existente ou clique em **+ Canal** para adicionar um canal MIDI.
+3. Abra **⋮ → Tipo de knob…** e escolha **Detented · Com trava central**. Para editar um canal já configurado, clique em **Detented** na base do canal.
+4. Em **Faixa**, escolha **Graves**, **Médios** ou **Agudos**. Em **Comportamento**, escolha **Fixo** ou **Adaptativo**. Selecione os destinos em **Canais do equalizador** e clique em **Salvar**.
+5. Gire o disco com o mouse ou abra **⋮ → Vínculos MIDI** e clique em **Associar** na linha **Ganho**. Mova o controle físico para terminar a associação. **Esc** cancela o aprendizado.
 
-O modo Fixo mantém o ganho escolhido. O modo Adaptativo acompanha o nível RMS filtrado da faixa, aplicando o máximo nos trechos moderados (até −30 dBFS) e reduzindo esse reforço progressivamente até 0 dB em −15 dBFS. O detector usa ataque de aproximadamente 20 ms e retorno de 300 ms. Ganhos negativos são cortes fixos.
+[Ver o Mixer](../Controladoras/Mixer.png) · [Ver o Equalizador](../Controladoras/Equalizador.png) · [Preparar Bass e Filter na Starlight](../Controladoras/Guia.md)
 
-## Frequências e proteção
+## Escolher entre ganho fixo e adaptativo
 
-| Faixa | Centro inicial | Q | Reforço máximo total por caixa |
-|---|---|---:|---:|
-| Graves no subwoofer | 85 Hz | 0,7 | +3 dB |
-| Graves nas caixas pequenas | 150 Hz | 0,7 | +1 dB |
+**Fixo** mantém o ganho solicitado, sujeito aos limites de cada caixa. **Adaptativo** acompanha o nível médio da faixa filtrada. Até −30 dBFS RMS, aplica o reforço integral. Conforme o sinal sobe, reduz o reforço até chegar a 0 dB em −15 dBFS RMS. O detector tem ataque de cerca de 20 ms e retorno de 300 ms. Os cortes permanecem fixos nos dois modos.
+
+A opção **Banda específica do EQ** edita diretamente uma banda do equalizador. Nesse caso, escolha a frequência e os canais que contêm a banda. A opção de comportamento adaptativo aparece para as três faixas de tom. Ao passar de uma banda específica para uma faixa de tom, os ajustes que já estavam no EQ são preservados.
+
+## Frequência, fator Q e limites
+
+| Faixa | Centro automático | Q inicial | Reforço total máximo por caixa |
+|---|---|---|---|
+| Graves do subwoofer | 85 Hz | 0,7 | +3 dB |
+| Graves das frontais e da central | 150 Hz | 0,7 | +1 dB |
 | Médios | 1 kHz | 0,7 | +3 dB |
 | Agudos | 6 kHz | 0,7 | +3 dB |
 
-Desmarque Frequência adequada a cada caixa para escolher a frequência manualmente. Q é ajustável sempre. O controle permite até seis knobs por caixa. Cada um conserva sua própria posição. Ganhos positivos de knobs simultâneos da mesma faixa dividem o limite de reforço da caixa.
+Para definir o centro manualmente, desmarque **Frequência adequada a cada caixa** e ajuste **Centro (Hz)**. O **Fator Q** continua disponível com a frequência automática. Um Q maior estreita a faixa.
 
-No 3.1, o subwoofer agora tem passa-altas de proteção em 60 Hz (Linkwitz–Riley 24 dB/oitava), além do passa-baixas de crossover já configurado. Os demais cortes e EQs que você já ajustou são preservados. Quando um reforço de graves está ativo no estéreo, a saída da caixa selecionada recebe a proteção de graves adequada (60–150 Hz para o subwoofer, passa-altas em 150 Hz para as caixas pequenas). O limitador age por saída, mantendo as outras independentes.
+O mínimo é −12 dB. Cada caixa aceita até seis controles de faixa. Quando dois ou mais controles reforçam a mesma faixa na mesma caixa, o motor reparte o limite proporcionalmente. Por exemplo, se dois knobs de graves pedirem +1 dB cada na frontal esquerda, cada um contribuirá com +0,5 dB. Um controle vinculado ao subwoofer e às frontais pode indicar +3 dB, mas as frontais continuam limitadas a +1 dB nos graves.
 
-## Perfis
+## Perfis e destinos
 
-Os vínculos identificam fisicamente Esquerda, Direita, Central e Subwoofer em todas as rotas. Em um perfil que não tenha a caixa, o vínculo fica em espera. No perfil rosa + verde, cada saída física tem sua própria cadeia de reforços embora o KDE continue apresentando dois canais estéreo de programa.
+Cada knob guarda ganho, comportamento, frequência e Q em cinco perfis. São os dois modos 3.1, **Música** e **Cinema**, e as três saídas estéreo, **verde**, **rosa** e **rosa + verde**. A faixa e as caixas selecionadas são comuns aos cinco perfis da mixagem. Ao trocar de mixagem, os ajustes anteriores ficam guardados.
 
-Cada knob guarda independentemente sua posição, modo, frequência e Q nos cinco perfis (Música, Cinema, verde, rosa e duplo). Faixa e vínculos são comuns aos cinco. Os ajustes de outra mixagem ficam guardados quando se troca de mixagem.
+**Esquerda**, **Direita**, **Central** e **Subwoofer** identificam as caixas físicas. Se um destino estiver ausente da saída atual, o vínculo volta a atuar quando a caixa estiver disponível. Se todos os destinos estiverem ausentes, o Mixer exibe **Fora do perfil**. Na saída **rosa + verde**, o KDE apresenta dois canais estéreo e o motor aplica os ajustes de cada caixa separadamente.
 
-O Detented anterior de banda específica continua alterar o EQ manual normal. O novo controle de faixa é uma camada adicional. Ao converter um knob antigo, os valores que ele gravou anteriormente no EQ não são apagados.
+Para conferir o cabeamento, use **Equalizador → Ajustes EQ → Ligação das caixas 3.1…**. Pause a reprodução antes de mudar a ligação. Ela vale para Música e Cinema. Para salvar uma cópia dos perfis do equalizador, escolha **Ajustes EQ → Exportar todos os perfis…**.
 
-## Calibração do seu equipamento
+## Calibração e proteção
 
-Comece com 0 dB e use volume baixo. Sugestão inicial para o falante de 12 cm: Graves, Adaptativo, 85 Hz automático, Q 0,7 e +1 dB. Aumente até +3 dB somente se tocar limpo. Para as caixas pequenas, o reforço de graves é limitado a +1 dB.
+Comece em 0 dB com o volume baixo. Para o subwoofer de 12 cm desta instalação, uma referência inicial é **Graves**, **Adaptativo**, frequência automática de 85 Hz, Q 0,7 e +1 dB. Se ouvir estalos, chiado ou distorção, baixe o volume e volte ao centro.
 
-O controle de proteção atua em áudio digital e não mede tensão, temperatura ou movimento dos falantes. Se ouvir estalos, chiado ou distorção, diminua o volume e volte o knob ao centro. O ajuste físico final depende da resposta das caixas e da alimentação do PAM8403.
+Em 3.1, o subwoofer recebe um passa-altas de 60 Hz com inclinação de 24 dB por oitava, além do passa-baixas ajustado no perfil. Em estéreo, um reforço de graves ativa a proteção de 60 a 150 Hz para o subwoofer e o passa-altas de 150 Hz para as outras caixas selecionadas. A proteção digital atua por saída e não mede a temperatura, a tensão ou o deslocamento físico dos falantes.
 
-## Testes e arquivos
-
-- Testes LADSPA com sinais sintéticos: `work/dinamico/tests/test_tones.py`.
-- Testes de GUI, perfil e persistência: `work/dinamico/tests/test_tone_gui.py`.
-- Integração com PipeWire isolado e áudio/mapeamentos anteriores: `work/dinamico/tests/integracao-dinamico.log`.
-- Backup antes da instalação: `antes.tar.gz`. Contém os arquivos substituídos e as configurações anteriores, sem a credencial do YouTube Music.
-- Documentação de desenvolvimento atualizada: [README do workspace](../Desenvolvimento/README.md).
+Consulte o [README do projeto](../../README.md) para verificar o motor de áudio e o módulo das Configurações do Sistema.

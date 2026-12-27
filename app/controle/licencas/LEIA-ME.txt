@@ -1,9 +1,0 @@
-Controle de Som 3.1 • Mixer integrado para KDE
-Este conjunto é distribuído conforme a GPL-3.0 ou posterior. O código-fonte Python está incluído.
-NativMix v1.1.4, Copyright (C) 2026 Christian Möllmann (knoelliX)
-https://github.com/knoellix/NativMix/tree/v1.1.4
-O texto integral da licença acompanha este arquivo. As alterações locais em 25/12/2026
-estão marcadas nos módulos de áudio, identificação de aplicativos e MIDI. A interface
-e a integração com o equalizador são específicas do Controle de Som.
-As bibliotecas de terceiros são dos pacotes Ubuntu para Python 3.14.
-Cada subpasta contém o arquivo copyright correspondente.

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Keep System Settings from forwarding the module to an existing window.
+# The sound controller remains on its normal Unix socket in XDG_RUNTIME_DIR.
+set -eu
+unset DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE
+exec /usr/bin/dbus-run-session -- /usr/bin/gdb "$@"
