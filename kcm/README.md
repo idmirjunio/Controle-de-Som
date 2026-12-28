@@ -1,6 +1,6 @@
 # Controle de Som 3.1 para o KDE Plasma 6
 
-Abra **Controle de Som 3.1** pelo menu de aplicativos ou pesquise o nome nas **Configurações do Sistema**. As alterações são aplicadas ao vivo. O menu oferece atalhos para cada aba. O ícone de bandeja foi removido.
+Abra **Configurações do Sistema → Entrada e saída → Som 2.0 → Controle de Som 3.1**. O subgrupo também reúne **Virtualização de Som** quando esse módulo está instalado. Se houver apenas um módulo, o KDE o abre diretamente. O menu de aplicativos mantém os atalhos para cada aba. As alterações são aplicadas ao vivo.
 
 | Aba | Tecla | O que você pode ajustar |
 | --- | --- | --- |
@@ -44,7 +44,9 @@ O primeiro comando só compila e prepara `build/stage`. O segundo roda testes do
 
 A bancada inicia o controlador antes de disponibilizar o áudio e verifica o fim da reprodução pelo Pulse em estéreo e 3.1. Com Google Chrome ou Chromium e FFmpeg instalados, também reproduz um vídeo WebM local em um perfil temporário do navegador. O teste exige que o vídeo termine e que o equalizador processe o áudio. Para repetir os testes de áudio após compilar, execute `bash tests/bench.sh audio`. O teste `bash tests/service.sh` verifica a habilitação para o login e a reversão em uma pasta temporária.
 
-O terceiro comando atualiza o plugin, o controlador e os auxiliares do KCM. Quando encontra a extensão local do Som31, o instalador guarda uma cópia do arquivo original e atualiza o limite do pitch para 200%. Reabra o YouTube Music para carregar a versão atualizada. Apenas a cópia do plugin para a pasta de módulos do KDE requer autorização administrativa. O instalador faz backup, habilita o serviço para os próximos logins, inicia o controlador atualizado e confere a mixagem e a saída padrão. A preferência de pausa dos controles é preservada. Feche e reabra as Configurações do Sistema se a versão anterior do plugin já estiver carregada.
+O terceiro comando atualiza o plugin, o controlador e os auxiliares do KCM. Com autorização administrativa, o componente `Som31Kcm` instala o plugin na pasta de módulos do KDE e registra o subgrupo `som20` em `/usr/share/systemsettings/categories/settings-som20.desktop`. O teste `bash tests/category.sh` usa `qtplugininfo6` para conferir se o plugin compilado aponta para o subgrupo em uma instalação temporária. Feche e reabra as Configurações do Sistema se a versão anterior já estiver carregada.
+
+O instalador faz backup, habilita o serviço para os próximos logins, inicia o controlador atualizado e confere a mixagem e a saída padrão. A preferência de pausa dos controles é preservada. Quando encontra a extensão local do Som31, o instalador guarda uma cópia do arquivo original e atualiza o limite do pitch para 200%. Reabra o YouTube Music para carregar a versão atualizada.
 
 ## Diagnóstico e reversão
 

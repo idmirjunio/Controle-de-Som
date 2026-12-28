@@ -26,6 +26,7 @@ if [[ ${1:-} != --inside ]]; then
     export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
     export SOM31_PANEL=$XDG_RUNTIME_DIR/som31/painel.bin SOM31_CONFIG=$HOME/config/som31 LC_ALL=C.UTF-8
     export QT_PLUGIN_PATH="$PWD/build/bin" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=org.kde.desktop
+    export XDG_DATA_DIRS="$PWD/build/stage/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
     echo "$HOME"
     if dbus-run-session -- bash tests/bench.sh --inside "$@"; then
         # KWallet and the portals finish writing after the private bus exits.

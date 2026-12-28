@@ -28,8 +28,13 @@ add_executable(som31-ctrl controller.cpp audio.cpp audio.h midi.cpp midi.h playe
 target_include_directories(som31-ctrl PRIVATE ${PULSE_INCLUDE} ${WEBSOCKETS_INCLUDE} ${WEBSOCKETS_INCLUDE}/QtWebSockets)
 target_link_libraries(som31-ctrl PRIVATE eq Qt6::Network Qt6::DBus ALSA::ALSA PkgConfig::GLIB ${PULSE_LIBRARY} ${PULSE_GLIB} ${WEBSOCKETS})
 set_target_properties(som31-ctrl PROPERTIES INSTALL_RPATH "$ORIGIN" BUILD_RPATH "$ORIGIN;${locallib}")
-install(TARGETS som31-ctrl som31-init RUNTIME DESTINATION bin)
+# Only the category and its plugin are shared by all KDE sessions.
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME Som31Kcm)
+install(FILES data/systemsettings/categories/settings-som20.desktop
+        DESTINATION ${KDE_INSTALL_DATADIR}/systemsettings/categories)
 kcmutils_add_qml_kcm(kcm_som31 DISABLE_DESKTOP_FILE_GENERATION SOURCES kcm.cpp)
+# The plugin metadata is embedded in kcm.moc. Recompile in the same Ninja run.
+set_property(SOURCE kcm.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/kcm_som31.json")
 target_link_libraries(kcm_som31 PRIVATE Qt6::Quick Qt6::Network KF6::KCMUtilsQuick)
 add_executable(preview EXCLUDE_FROM_ALL tests/preview.cpp)
 target_link_libraries(preview PRIVATE Qt6::Widgets Qt6::Quick KF6::KCMUtilsQuick)
@@ -37,7 +42,7 @@ add_executable(test-eq EXCLUDE_FROM_ALL tests/eq_commands.cpp)
 target_link_libraries(test-eq PRIVATE eq)
 add_executable(som31-yt-login ytlogin.cpp)
 target_link_libraries(som31-yt-login PRIVATE Qt6::Core)
-install(TARGETS som31-yt-login RUNTIME DESTINATION bin)
+install(TARGETS som31-ctrl som31-init som31-yt-login RUNTIME DESTINATION bin COMPONENT Som31Runtime)
 
 # Only used by the IDE when explicitly launching a QML debugging session.
 # The installed plugin and the controller do not enable a debug endpoint.

@@ -3,4 +3,5 @@
 # The sound controller remains on its normal Unix socket in XDG_RUNTIME_DIR.
 set -eu
 unset DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE
+export XDG_DATA_DIRS="$(cd "$(dirname "$0")/../kcm/data" && pwd):${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 exec /usr/bin/dbus-run-session -- /usr/bin/gdb "$@"

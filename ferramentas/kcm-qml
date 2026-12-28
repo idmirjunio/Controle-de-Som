@@ -10,6 +10,7 @@ debug="${1/host:localhost/host:127.0.0.1}"
 test -s som31_qml_debug.so
 test -s plasma/kcms/systemsettings/kcm_som31.so
 unset DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE
+export XDG_DATA_DIRS="$PWD/../../data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 # Use the loader option to confine the Qt debug support to this host process.
 exec dbus-run-session -- env QT_PLUGIN_PATH="$PWD" QML_DISABLE_DISK_CACHE=1 \
     /usr/bin/ld.so --preload ./som31_qml_debug.so /usr/bin/systemsettings \
