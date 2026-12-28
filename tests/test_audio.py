@@ -44,7 +44,7 @@ def routing():
     high = peak(render(state, 1000))
     assert high[3] < high[0] * .001
     state['mode'] = 1
-    assert peak(render(state, 900, [0, 1]))[2] > .01
+    assert peak(render(state, 900, [0, 1]))[2] == 0
     assert .024 < peak(render(state, 900, [0, 1, 2]))[2] < .025
     state.update(swap=True, mode=0)
     assert np.argmax(peak(render(state, 1000, [2]))) == 3

@@ -1,12 +1,15 @@
 [Unit]
 Description=Controle de Som 3.1 — mixer, MIDI, Arduino e detecção multicanal
-After=pipewire-pulse.service som31.service
+After=pipewire-pulse.service wireplumber.service
 PartOf=graphical-session.target
-Wants=som31.service pipewire-pulse.service
+Wants=pipewire-pulse.service
 
 [Service]
 Type=simple
 UMask=0077
+Environment=LADSPA_PATH=%h/.local/lib/som31/nativo
+Environment=SOM31_PANEL=%t/som31/painel.bin
+ExecStartPre=%h/.local/lib/som31/nativo/som31-init
 ExecStart=%h/.local/lib/som31/nativo/som31-ctrl --serve
 Restart=on-failure
 RestartSec=2

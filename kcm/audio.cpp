@@ -40,7 +40,7 @@ QString resolve(pa_proplist *p) {
     return name.isEmpty()?"Unknown":name;
 }
 struct Device {
-    QString kind,name,title;
+    QString kind,name,title,serial;
     uint32_t index,card;
     pa_cvolume volume;
     bool mute;
@@ -68,7 +68,17 @@ struct Audio::Engine {
     QHash<QString,pa_volume_t> lastVol;
     QSet<unsigned> guarded;
     A channels;
-    QString defaultSink;
+    QString defaultSink, defaultSource;
+    QStringList announced;
+    void syncOutput(){
+        auto it=devs.constFind("sink:"+defaultSink);
+        const Device d=q.online && it!=devs.cend() ? *it : Device{};
+        const auto identity=QStringList{d.name,d.title,d.serial}+d.channels;
+        if(identity==announced)return;
+        announced=identity;
+        routed.clear();
+        emit q.outputChanged(d.name,d.title,d.serial,d.channels);
+    }
     bool first=true,initial=false;
     explicit Engine(Audio &o):q(o) {
         clock.start();
@@ -77,9 +87,10 @@ struct Audio::Engine {
         QObject::connect(&retry,&QTimer::timeout,&q,[this]{start();});
         QObject::connect(&coalesce,&QTimer::timeout,&q,[this]{
             bool multi=false;
-            auto sp=devs.constFind("sink:som31.caixas");
+            auto sp=devs.constFind("sink:"+defaultSink);
+            // Pulse reports an invalid sink for streams connected through an internal filter.
             if(sp!=devs.cend())for(const auto &s:std::as_const(streams))
-                if(s.sink==sp->index && !s.corked && !s.mute && s.volume.channels>2){multi=true;break;}
+                if((s.sink==sp->index || s.sink==PA_INVALID_INDEX) && !s.corked && !s.mute && s.volume.channels>2){multi=true;break;}
             emit q.multi(multi);emit q.updated();
         });
     }
@@ -88,7 +99,7 @@ struct Audio::Engine {
         if(!ctx)return;
         pa_context_set_state_callback(ctx,nullptr,nullptr);
         pa_context_disconnect(ctx);pa_context_unref(ctx);ctx=nullptr;
-        devs.clear();cards.clear();streams.clear();guarded.clear();routed.clear();defaultSink.clear();
+        devs.clear();cards.clear();streams.clear();guarded.clear();routed.clear();defaultSink.clear();defaultSource.clear();
     }
     void changed(){ if(!coalesce.isActive())coalesce.start(16); }
     void start(){
@@ -107,7 +118,7 @@ struct Audio::Engine {
                 drop(pa_context_get_source_info_list(c,source,data));
                 drop(pa_context_get_sink_input_info_list(c,stream,data));break;
             case PA_CONTEXT_FAILED:case PA_CONTEXT_TERMINATED:
-                e.q.online=false;emit e.q.multi(false);emit e.q.updated();e.retry.start(1800);break;
+                e.q.online=false;e.defaultSink.clear();e.syncOutput();emit e.q.multi(false);emit e.q.updated();e.retry.start(1800);break;
             default:break;
             }
         },this);
@@ -125,7 +136,10 @@ struct Audio::Engine {
             }break;
         case PA_SUBSCRIPTION_EVENT_SINK:case PA_SUBSCRIPTION_EVENT_SOURCE:{
             bool output=(t&PA_SUBSCRIPTION_EVENT_FACILITY_MASK)==PA_SUBSCRIPTION_EVENT_SINK;
-            if(del)e.devs.removeIf([&](auto it){return it->index==id && it->kind==(output?"sink":"source");});
+            if(del){
+                e.devs.removeIf([&](auto it){return it->index==id && it->kind==(output?"sink":"source");});
+                if(output)e.syncOutput();
+            }
             else if(output)drop(pa_context_get_sink_info_by_index(c,id,sink,data));
             else drop(pa_context_get_source_info_by_index(c,id,source,data));break;}
         case PA_SUBSCRIPTION_EVENT_CARD:
@@ -138,13 +152,18 @@ struct Audio::Engine {
         auto &e=*static_cast<Engine*>(p);
         if(!i)return;
         QString next=QString::fromUtf8(i->default_sink_name);
-        if(next!=e.defaultSink){e.defaultSink=next;if(!e.initial)e.apply(false,false);}
+        e.defaultSource=QString::fromUtf8(i->default_source_name);
+        if(next!=e.defaultSink){
+            e.defaultSink=next;
+            e.syncOutput();
+        }
+        e.changed();
     }
     static void card(pa_context*,const pa_card_info*i,int,void*p){
         if(!i)return;
         auto &e=*static_cast<Engine*>(p);
         A choices;
-        if(QString::fromUtf8(i->name)!="som31.placa" && i->profiles2)
+        if(i->profiles2)
             for(unsigned j=0;j<i->n_profiles;j++){
                 auto a=i->profiles2[j];if(a && a->available)choices.append(A{a->name,QString(a->name)=="off"?"Desligado":a->description});
             }
@@ -154,18 +173,17 @@ struct Audio::Engine {
     template<typename T>void device(const T*i,QString kind){
         if(!i)return;
         QString name=QString::fromUtf8(i->name);
-        if(name.endsWith(".monitor")||name=="som31.realtek")return;
+        if(kind=="source" && name.endsWith(".monitor"))return;
         QStringList labels;
         for(int j=0;j<i->channel_map.channels;j++)labels<<QString::fromUtf8(pa_channel_position_to_string(i->channel_map.map[j]));
         QString key=kind+":"+name;
-        Device d{kind,name,name.contains("USB_Condenser_Microphone")?"Microfone":QString::fromUtf8(i->description),i->index,i->card,i->volume,!!i->mute,labels};
-        auto old=devs.constFind(key);
-        bool fresh=old==devs.cend();
-        bool diff=fresh||old->mute!=d.mute||qAbs(avg(old->volume)-avg(d.volume))>.0001;
+        Device d{kind,name,name.contains("USB_Condenser_Microphone")?"Microfone":QString::fromUtf8(i->description),prop(i->proplist,"object.serial"),i->index,i->card,i->volume,!!i->mute,labels};
         devs[key]=d;
-        if(!initial && diff)for(auto v:channels){
+        if(kind=="sink" && name==defaultSink)syncOutput();
+        if(!initial)for(auto v:channels){
             auto a=v.toObject();
-            if(a["hardware_id"]==key && a["knob_type"]!="detented" && a["factor"].toDouble(1.)==1)
+            if(!a["mirrorsMaster"].toBool() && a["hardware_id"]==key && a["knob_type"]!="detented" && a["factor"].toDouble(1.)==1
+               && (a["muted"].toBool()!=d.mute || qAbs(a["volume"].toDouble()-avg(d.volume))>.0001))
                 emit q.live(a["id"].toInt(),qMin(1.,avg(d.volume)),d.mute);
         }
         changed();
@@ -176,7 +194,7 @@ struct Audio::Engine {
         auto &e=*static_cast<Engine*>(p);
         if(!i){
             if(e.initial && end){
-                e.initial=false;e.q.online=true;
+                e.q.online=true;e.syncOutput();e.initial=false;
                 e.apply(e.first,true);e.first=false;e.changed();
             }
             return;
@@ -220,7 +238,7 @@ struct Audio::Engine {
             emit q.live(a["id"].toInt(),qMin(1.,avg(s.volume)),s.mute);return;
         }
         auto dest=devs.constFind("sink:"+defaultSink);
-        if(dest!=devs.cend() && dest->index!=s.sink && !a["routing_paused_apps"].toArray().contains(s.name)
+        if(dest!=devs.cend() && s.sink!=PA_INVALID_INDEX && dest->index!=s.sink && !a["routing_paused_apps"].toArray().contains(s.name)
            && clock.elapsed()-routed.value(s.id,-3000)>2000){
             bool effects=false;
             for(const auto&d:std::as_const(devs))if(d.kind=="sink" && d.index==s.sink && d.name.contains("easyeffects",Qt::CaseInsensitive))effects=true;
@@ -249,7 +267,7 @@ struct Audio::Engine {
         for(auto s:std::as_const(streams))update(s,adopt);
         for(auto v:channels){
             auto a=v.toObject();QString k=a["hardware_id"].toString();
-            if(k.isEmpty()||!devs.contains(k)||a["knob_type"]=="detented"||a["mode"]!="hardware"||a["usbCross"].toBool())continue;
+            if(a["mirrorsMaster"].toBool()||k.isEmpty()||!devs.contains(k)||a["knob_type"]=="detented"||a["mode"]!="hardware"||a["usbCross"].toBool())continue;
             Device &d=devs[k];
             if(devices){emit q.live(a["id"].toInt(),qMin(1.,avg(d.volume)),d.mute);continue;}
             double volume=a["volume"].toDouble()*a["factor"].toDouble(1.);
@@ -263,7 +281,7 @@ Audio::Audio():e(new Engine(*this)){}
 Audio::~Audio()=default;
 void Audio::start(){e->start();}
 void Audio::remember(A list){e->channels=list;}
-void Audio::configure(A list,bool adopt,bool devices){e->channels=list;e->apply(adopt,devices);}
+void Audio::configure(A list,bool adopt,bool devices){e->channels=list;if(!e->initial)e->apply(adopt,devices);}
 QStringList Audio::apps()const{
     QStringList l;
     for(const auto &s:std::as_const(e->streams))if(!s.name.isEmpty()&&!l.contains(s.name))l<<s.name;
@@ -274,15 +292,41 @@ A Audio::devices() const{
     for(const auto &d:std::as_const(e->devs)){
         auto c=e->cards.value(d.card);known.insert(d.card);
         J a{{"kind",d.kind},{"channels",A::fromStringList(d.channels)},{"name",d.name},{"title",d.title},{"card",c["name"]},{"active",c["active"]},{"profiles",c["profiles"]}};
-        if(d.name=="som31.caixas")list.prepend(a);else list.append(a);
+        if(d.kind=="sink" && d.name==e->defaultSink)list.prepend(a);else list.append(a);
     }
     for(auto i=e->cards.cbegin();i!=e->cards.cend();++i)if(!known.contains(i.key()) && i.value()["active"]=="off"){
         J a=i.value();a["card"]=a["name"];a["kind"]="card";a["channels"]=A{};list.append(a);
     }return list;
 }
-void Audio::control(QString action,int value){
+QString Audio::defaultOutput() const {
+    const auto key="sink:"+e->defaultSink;
+    return online && e->devs.contains(key) ? key : QString();
+}
+J Audio::levels() const {
+    J result;
+    for (auto it=e->devs.cbegin(); it!=e->devs.cend(); ++it) {
+        const auto &d=it.value();
+        A levels;
+        for (int i=0; i<d.volume.channels; ++i)
+            levels.append(double(d.volume.values[i])/PA_VOLUME_NORM);
+        const auto &selected=d.kind=="sink" ? e->defaultSink : e->defaultSource;
+        result[it.key()]=J{{"defaultDevice",d.name==selected},{"volume",avg(d.volume)},
+                           {"muted",d.mute},{"channels",levels}};
+    }
+    return result;
+}
+void Audio::control(QString action,double volume){
     auto p=action.split(':');
     auto error=[this]{emit notice("Este dispositivo ou canal está indisponível.");};
+    if(action=="out:next" && online){
+        QStringList names;
+        for(const auto &d:std::as_const(e->devs))if(d.kind=="sink")names<<d.name;
+        if(names.isEmpty())return error();
+        names.sort();
+        auto next=names.at((names.indexOf(e->defaultSink)+1)%names.size());
+        drop(pa_context_set_default_sink(e->ctx,next.toUtf8(),nullptr,nullptr));
+        return;
+    }
     if(p.size()!=5||!online)return error();
     QString name=QUrl::fromPercentEncoding(p[3].toUtf8()),detail=QUrl::fromPercentEncoding(p[4].toUtf8()),key=p[2]+":"+name;
     if(p[2]=="card"&&p[1]=="profile"){
@@ -291,12 +335,13 @@ void Audio::control(QString action,int value){
         }return error();
     }
     if(!e->devs.contains(key))return error();
-    auto d=e->devs[key];
+    auto &d=e->devs[key];
     if(p[1]=="select"){
         drop(p[2]=="sink"?pa_context_set_default_sink(e->ctx,name.toUtf8(),nullptr,nullptr):pa_context_set_default_source(e->ctx,name.toUtf8(),nullptr,nullptr));return;
     }
     bool mute=p[1]=="mute";
-    auto v=paVol(value/127.);
+    if(!mute && p[1]!="volume")return error();
+    auto v=paVol(volume);
     if(detail.isEmpty()){
         if(mute)d.mute=!d.mute;else pa_cvolume_set(&d.volume,d.volume.channels,v);
         e->write(d,!mute,mute);return;

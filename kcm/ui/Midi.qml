@@ -10,6 +10,7 @@ Item {
     property var model: ({})
     property var shared: ({})
     signal send(string op, var args)
+    signal playerCommand(string op, var args)
     readonly property var midi: root.model || ({})
     readonly property var keys: midi.keys || ({})
     readonly property var port: ports.find(p => p.uid === midi.editing) || ({})
@@ -24,6 +25,7 @@ Item {
     property var devices: []
     property var profiles: []
     property var commands: []
+    property var playerLights: []
     property var knobs: []
     property var missing: []
     property var available: []
@@ -39,6 +41,12 @@ Item {
         distinct("devices", shared?.devices || [])
         distinct("profiles", (shared?.profiles || []).map(p => ({name:p.name,id:p.id})))
         distinct("commands", Object.entries(opts.commands || {}).map(([k,c]) => ({id:k,name:c.name,line:c.command})))
+        const player = shared?.player || {}
+        const actions = Object.entries(player.labels || {}).map(([k,title]) => ({key:"yt:"+k,title:title}))
+        for (const [key,playlist] of Object.entries(player.settings?.playlists || {}))
+            actions.push({key:key,title:"Playlist · "+playlist.name})
+        actions.sort((a,b) => a.title.localeCompare(b.title, "pt-BR", {numeric:true}))
+        distinct("playerLights",actions)
         const channels = shared?.profile?.channels || []
         const targets = [{id:-1,name:"Sem destino"}]
         for (const ch of channels) {
@@ -75,17 +83,6 @@ Item {
     Timer { id: refresh; interval: 0; onTriggered: root.updateLists() }
     function selectPort(index) {
         if (index>=0 && index<ports.length) send("select",{uid:ports[index].uid})
-    }
-    function dev(op,kind,name,part) {
-        // Python quote(..., safe="") also escapes these punctuation characters.
-        function quote(text) {return encodeURIComponent(text || "").replace(/[!'()*]/g, c => "%"+c.charCodeAt(0).toString(16).toUpperCase())}
-        return ["dev",op,kind,quote(name),quote(part)].join(":")
-    }
-    function channelName(key) {
-        const names = {"front-left":"Esquerda","front-right":"Direita","front-center":"Central","lfe":"Subwoofer",
-            "rear-left":"Traseira esquerda","rear-right":"Traseira direita","mono":"Mono","aux0":"Esquerda",
-            "aux1":"Direita","side-left":"Lateral esquerda","side-right":"Lateral direita"}
-        return names[key] || key
     }
     function ownerName(slot) {
         const ch=1+(slot%2), cc=slot<2?2:1
@@ -177,7 +174,7 @@ Item {
                 Accessible.name:"Configurar controladoras e Arduino"
                 QQC.ToolTip.visible:hovered
                 QQC.ToolTip.text:Accessible.name
-                onClicked:tabs.currentIndex=3
+                onClicked:tabs.currentIndex=4
             }
         }
         QQC.TabBar {
@@ -188,8 +185,9 @@ Item {
                 if (scroll && scroll.contentItem) scroll.contentItem.contentY=0
             }
             QQC.TabButton {text:"Dispositivos"}
-            QQC.TabButton {text:"Knobs"}
+            QQC.TabButton {text:"Mixers"}
             QQC.TabButton {text:"Comandos"}
+            QQC.TabButton {text:"Luzes"}
             QQC.TabButton {text:"Configuração"}
         }
         QQC.ScrollView {
@@ -201,7 +199,7 @@ Item {
             QQC.ScrollBar.horizontal.policy:QQC.ScrollBar.AlwaysOff
             Loader {
                 width: Math.max(0,scroll.availableWidth - 14)
-                sourceComponent:[devicesView,knobsView,commandsView,settingsView][tabs.currentIndex] || null
+                sourceComponent:[devicesView,knobsView,commandsView,lightsView,settingsView][tabs.currentIndex] || null
             }
         }
     }
@@ -211,65 +209,17 @@ Item {
         ColumnLayout {
             spacing:12
             Hint { text:root.devices.length ? "Clique em Associar e, em seguida, mova o controle ou pressione o botão desejado." : "Aguardando dispositivos de áudio…" }
+            Bind {
+                visible: root.devices.filter(d => d.kind==="sink").length > 1
+                label: "Próxima saída do KDE"
+                actionKey: "out:next"
+            }
             Repeater {
                 model:root.devices
-                delegate: Section {
-                    id: devCard
+                delegate: DevicePanel {
                     required property var modelData
-                    required property int index
-                    readonly property var d: modelData
-                    readonly property bool systemSpeaker:d.name==="som31.caixas"
-                    function key(op,ch) {return root.dev(op,d.kind,d.name,ch)}
-                    ColumnLayout {
-                        anchors.left:parent.left
-                        anchors.right:parent.right
-                        RowLayout {
-                            Title {text:devCard.d.title || devCard.d.name}
-                            QQC.Label {text:({"sink":"Saída","source":"Entrada","card":"Inativo"})[devCard.d.kind]||"";opacity:0.7}
-                        }
-                        Bind {visible:devCard.d.kind!=="card";label:"Usar como padrão do KDE";actionKey:devCard.key("select")}
-                        Bind {visible:devCard.d.kind!=="card";label:"Volume do dispositivo";actionKey:devCard.key("volume")}
-                        Bind {visible:devCard.d.kind!=="card";label:"Silenciar dispositivo";actionKey:devCard.key("mute")}
-                        Repeater {
-                            model:devCard.systemSpeaker ? ["3.1","Estéreo · verde","Estéreo · rosa","Estéreo · rosa e verde","Próxima saída","3.1 · Música","3.1 · Cinema"] : []
-                            delegate: Bind {
-                                required property string modelData
-                                required property int index
-                                label:modelData
-                                actionKey:index<4?"out:"+index:index===4?"out:next":"mode:"+(index-5)
-                            }
-                        }
-                        Repeater {
-                            model:devCard.systemSpeaker ? ["Esquerda","Direita","Central","Subwoofer"] : (devCard.d.channels||[])
-                            delegate: ColumnLayout {
-                                id:chan
-                                required property string modelData
-                                required property int index
-                                readonly property string label:root.channelName(modelData)
-                                Layout.fillWidth:true
-                                Bind {
-                                    label:chan.label+" · Volume"
-                                    actionKey:devCard.systemSpeaker?"level:"+chan.index:devCard.key("volume",chan.modelData)
-                                }
-                                Bind {
-                                    label:chan.label+" · Mudo"
-                                    actionKey:devCard.systemSpeaker?"silent:"+chan.index:devCard.key("mute",chan.modelData)
-                                }
-                            }
-                        }
-                        Hint {
-                            visible:devCard.d.card==="alsa_card.pci-0000_00_1f.3" && (devCard.d.profiles||[]).length>0
-                            text:"O fone frontal e as caixas independentes usam Pro Audio. Outro perfil pode interromper a reprodução."
-                        }
-                        Repeater {
-                            model:devCard.systemSpeaker || root.devices.findIndex(d=>d.card===devCard.d.card)!==devCard.index ? [] : devCard.d.profiles || []
-                            delegate: Bind {
-                                required property var modelData
-                                label:(modelData[1] || modelData.name || modelData[0]) + (devCard.d.active===modelData[0]?" · Ativo":"")
-                                actionKey:root.dev("profile","card",devCard.d.card,modelData[0]||modelData.id)
-                            }
-                        }
-                    }
+                    device: modelData
+                    midiOwner: root
                 }
             }
             Title {visible:root.missing.length>0;text:"Dispositivos ausentes"}
@@ -381,6 +331,113 @@ Item {
                             Item {Layout.fillWidth:true}
                             QQC.Button {text:"Editar";icon.name:"document-edit";onClicked:editCommand.edit(cmd.modelData)}
                             QQC.Button {text:"Excluir";icon.name:"edit-delete";onClicked:root.confirm("Excluir o comando e o vínculo MIDI?","delete",{action:cmd.modelData.id})}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    MidiLightDialog {
+        id: light
+        shared: root.shared
+        onSave: args => root.playerCommand("led",args)
+    }
+    component Indicator: RowLayout {
+        id: indicator
+        required property string actionKey
+        required property string title
+        readonly property var rule: root.opts.controllers?.[root.midi.editing]?.leds?.[actionKey]
+        readonly property var address: rule?.key || root.keys[actionKey]
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 1
+            QQC.Label {
+                Layout.fillWidth: true
+                text: indicator.title
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            QQC.Label {
+                Layout.fillWidth: true
+                readonly property var addr: indicator.address
+                text: !indicator.rule && !indicator.actionKey.startsWith("yt:") ? "Desativada" :
+                      !addr || (!indicator.rule?.key && addr[1]!=="note") ? "Sem endereço" :
+                      (addr[1]==="note" ? "Nota " : "CC ")+addr[2]+" · canal "+(addr[0]+1)
+                opacity: .7
+                wrapMode: Text.Wrap
+            }
+        }
+        QQC.ToolButton {
+            text: "Configurar luz de " + indicator.title
+            icon.name: "settings-configure"
+            display: QQC.AbstractButton.IconOnly
+            QQC.ToolTip.visible: hovered
+            QQC.ToolTip.text: text
+            onClicked: light.edit(indicator.actionKey,indicator.title)
+        }
+    }
+    component LightGrid: GridLayout {
+        Layout.fillWidth: true
+        columns: 2
+        uniformCellWidths: true
+        columnSpacing: Kirigami.Units.largeSpacing * 2
+        rowSpacing: Kirigami.Units.largeSpacing
+    }
+    Component {
+        id: lightsView
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+            QQC.Switch {
+                text: "Ativar luzes MIDI"
+                checked: root.opts.controllers?.[root.midi.editing]?.lights ?? true
+                onToggled: root.playerCommand("lights",{uid:root.midi.editing,value:checked})
+            }
+            Section {
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    Title { text: "Saída padrão do KDE" }
+                    LightGrid {
+                        Repeater {
+                            model: root.devices.filter(d => d.kind==="sink")
+                            Indicator {
+                                required property var modelData
+                                title: modelData.title || modelData.name
+                                actionKey: "dev:select:sink:"+encodeURIComponent(modelData.name).replace(/[!'()*]/g, c => "%"+c.charCodeAt(0).toString(16).toUpperCase())+":"
+                            }
+                        }
+                    }
+                    Kirigami.Separator { Layout.fillWidth: true }
+                    Title { text: "Mixagens e banco" }
+                    LightGrid {
+                        Repeater {
+                            model: root.profiles
+                            Indicator {
+                                required property var modelData
+                                title: modelData.name
+                                actionKey: "mix:"+modelData.id
+                            }
+                        }
+                        Indicator { title: "Banco Bass / Filter"; actionKey: "bank:toggle" }
+                    }
+                }
+            }
+            Section {
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    Title { text: "YouTube Music" }
+                    LightGrid {
+                        Repeater {
+                            model: root.playerLights
+                            Indicator {
+                                required property var modelData
+                                title: modelData.title
+                                actionKey: modelData.key
+                            }
                         }
                     }
                 }

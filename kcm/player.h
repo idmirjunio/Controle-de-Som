@@ -13,11 +13,12 @@ public:
     void configure(QJsonObject opts);
     QJsonObject state() const;
     QString command(QString op, QJsonObject args);
-    void execute(QString action);
+    void executeMidi(QString action);
     void wheel(QString port, QString key, int value);
 Q_SIGNALS:
     void changed();
     void notice(QString text);
+    void midiCompleted(QString title);
     void edited(QJsonObject opts);
 private:
     friend class PlayerTest;

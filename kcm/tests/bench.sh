@@ -1,13 +1,13 @@
 #!/bin/bash
-# Test the production plugin, runtime and PipeWire card without touching the session.
+# Test the production plugin, runtime and PipeWire filters without touching the session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${1:-} != --inside ]]; then
     export ORIGINAL="$HOME/.config/som31" SOM31_TEST=1
     engine="${SOM31_ENGINE_DIR:-}"
     if [[ -z "$engine" ]]; then
-        for dir in "$PWD/../ferramentas/nativo/build" "$HOME/.local/lib/som31"; do
-            if [[ -x "$dir/som31-perfis" && -f "$dir/som31.so" && -f "$dir/som31st.so" ]]; then
+        for dir in "$PWD/../ferramentas/nativo/build" "$HOME/.local/lib/som31/nativo"; do
+            if [[ -x "$dir/som31-filtro" && -f "$dir/som31.so" && -f "$dir/som31st.so" ]]; then
                 engine="$dir"
                 break
             fi
@@ -17,12 +17,11 @@ if [[ ${1:-} != --inside ]]; then
         echo 'Indique a pasta do motor Som31 compilado em SOM31_ENGINE_DIR.' >&2
         exit 1
     fi
-    export LADSPA_PATH="$engine"
+    export LADSPA_PATH="$engine" SOM31_ENGINE_DIR="$engine"
     temp_home=$(mktemp -d /tmp/som31-native.XXXXXXXX)
     export HOME="$temp_home"
     export SHOTS="$PWD/build/shots${PREVIEW_WIDTH:-}" XDG_RUNTIME_DIR="$HOME/run" XDG_CONFIG_HOME="$HOME/config" XDG_STATE_HOME="$HOME/state" XDG_DATA_HOME="$HOME/share" XDG_CACHE_HOME="$HOME/cache"
     mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME/wireplumber" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$SHOTS"
-    cp tests/stream-properties "$XDG_STATE_HOME/wireplumber/"
     unset PIPEWIRE_REMOTE DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY DISPLAY PIPEWIRE_CONFIG_DIR PIPEWIRE_CONFIG_NAME
     export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
     export SOM31_PANEL=$XDG_RUNTIME_DIR/som31/painel.bin SOM31_CONFIG=$HOME/config/som31 LC_ALL=C.UTF-8
@@ -51,7 +50,7 @@ if test -f "$ORIGINAL/mixer/config.json"; then
 fi
 build/bin/som31-init
 cleanup(){
-    for id in ${ctrl:-} ${card:-} ${pulse:-} ${wp:-} ${pw:-}; do kill "$id" 2>/dev/null || true; done
+    for id in ${ctrl:-} ${pulse:-} ${wp:-} ${pw:-}; do kill "$id" 2>/dev/null || true; done
     wait || true
 }
 trap cleanup EXIT
@@ -61,11 +60,10 @@ if [[ "${1:-}" != quick ]];then
     wireplumber -p policy >"$HOME/wp.log" 2>&1 & wp=$!
     pipewire-pulse >"$HOME/pulse.log" 2>&1 & pulse=$!
     sleep .7
-    pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=som31.realtek media.class=Audio/Sink/Internal audio.position=[ AUX0 AUX1 AUX2 AUX3 ] object.linger=true }'
-    pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=fone media.class=Audio/Sink audio.position=[ FL FR ] object.linger=true priority.session=800 }'
-    "$LADSPA_PATH/som31-perfis" >"$HOME/card.log" 2>&1 & card=$!
+    pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=virtual node.description=Virtual media.class=Audio/Sink audio.position=[ FL FR FC LFE ] object.linger=true }'
+    pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=fone node.description=Fone media.class=Audio/Sink audio.position=[ FL FR ] object.linger=true priority.session=800 }'
     sleep .8
-    pactl set-default-sink som31.caixas
+    pactl set-default-sink virtual
 fi
 build/bin/som31-ctrl --serve & ctrl=$!
 sleep .7

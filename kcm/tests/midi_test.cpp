@@ -73,6 +73,14 @@ public:
         assert(p.leds.value(code(1,true,7))==127 && p.leds.value(code(6,true,3))==126);
         m.lights({{"api",true},{"phases",Obj{{"yt:toggle",1}}}});
         assert(p.leds.value(code(1,true,7))==0);
+        auto controller=e.controller("main");
+        controller["leds"]=Obj{{"dev:select:sink:fone%20USB:",Obj{{"key",Arr{0,"note",46}},{"states",Arr{Arr{1,2},Arr{0,2}}}}}};
+        e.setController("main",controller);
+        m.lights({});
+        m.setOutput("fone USB");
+        assert(p.leds.value(code(0,true,46))==127);
+        m.setOutput("virtual");
+        assert(p.leds.value(code(0,true,46))==0);
         m.feedback(1,.5,false); assert(p.feedback.value(code(0,false,3))==64);
         vals.clear(); e.lastSent.clear();e.midiEvent("main",code(0,false,3),64);assert(vals.isEmpty());
         e.midiEvent("main",code(0,false,3),20); assert(vals[1]==20./127.);

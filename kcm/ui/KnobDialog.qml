@@ -25,7 +25,7 @@ C.Dialog {
     readonly property bool canSave: !wrongProfile && !invalidTarget && channelId >= 0
     readonly property var names: ["Esquerda","Direita","Central","Subwoofer"]
     readonly property var centers: [85,1000,6000]
-    readonly property var profileNames: ({musica:"3.1 · Música", cinema:"3.1 · Cinema", verde:"Estéreo · verde", rosa:"Estéreo · rosa", duplo:"Estéreo · rosa + verde"})
+    readonly property var profileNames: ({musica:"3.1", cinema:"3.1", verde:"Estéreo"})
     readonly property int gap: Kirigami.Units.smallSpacing
     readonly property int space: Kirigami.Units.largeSpacing
 

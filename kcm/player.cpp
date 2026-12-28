@@ -35,9 +35,18 @@ const QString iface("org.mpris.MediaPlayer2.Player");
 const QString appId("com.github.th_ch.youtube_music");
 const QString host("127.0.0.1");
 const QStringList modes{"NONE", "ALL", "ONE"};
-const QStringList actions{"toggle","play","pause","next","previous","back","forward",
-    "shuffle","repeat","restart","back5","forward5","back10","forward10","back30","forward30",
-    "all","one","none","mute","up","down","raise","fullscreen","like","dislike"};
+const QJsonObject actionLabels{
+    {"toggle","Reproduzir / pausar"},{"play","Reproduzir"},{"pause","Pausar"},
+    {"next","Próxima faixa"},{"previous","Faixa anterior"},{"restart","Reiniciar faixa"},
+    {"shuffle","Embaralhar fila"},{"repeat","Alternar repetição"},{"all","Repetir fila"},
+    {"one","Repetir faixa"},{"none","Desativar repetição"},{"mute","Ativar / desativar som"},
+    {"up","Aumentar volume interno"},{"down","Diminuir volume interno"},
+    {"raise","Mostrar janela"},{"fullscreen","Alternar tela cheia"},
+    {"like","Curtir / remover curtida"},{"dislike","Não gostei / remover avaliação"},
+    {"back","Voltar"},{"forward","Avançar"},{"back5","Voltar 5 s"},{"forward5","Avançar 5 s"},
+    {"back10","Voltar 10 s"},{"forward10","Avançar 10 s"},{"back30","Voltar 30 s"},{"forward30","Avançar 30 s"}
+};
+const QStringList actions = actionLabels.keys();
 const QJsonObject emptyState{{"playlist",""},{"reaction",""},{"bridge",false},{"scratch",""},
     {"library",QJsonArray()},{"fullscreen",false},{"title",""},{"artist",""},{"duration",0},
     {"position",0},{"playing",false},{"shuffle",false},{"muted",false},{"repeat","NONE"}};
@@ -112,7 +121,7 @@ struct Gesture {
         if (owner == source || pending.value(source).second) {
             if (owner.isEmpty() || owner == source) delta = qBound(-.5, delta + amount * .013, .5);
         } else if (owner.isEmpty() && kind == "edge" && opt["pitch"].toBool(true)) {
-            const double maxBend = qBound(.01, opt["bend"].toDouble(12.) / 100., .35);
+            const double maxBend = qBound(.01, opt["bend"].toDouble(12.) / 100., 2.);
             bend = qBound(-maxBend, bend + amount * .024, maxBend);
         }
     }
@@ -233,7 +242,13 @@ public:
     qint64 starting = 0, nextProbe = 0, nextBridge = 0, nextWs = 0, nextGrant = 0;
     int generation = 0;
     QMap<QString,qint64> flashes;
-    QQueue<QPair<QString,qint64>> queue;
+    struct Request {
+        QString action;
+        qint64 when;
+        bool midi;
+    };
+    QQueue<Request> queue;
+    QString midiTitle;
     Gesture gesture;
     using Reply = std::function<void(int,QJsonObject)>;
 
@@ -325,6 +340,10 @@ public:
         for (const auto &k : actions) phases["yt:"+k] = phase("yt:"+k);
         for (const auto &k : playlists.keys()) phases[k] = phase(k);
         data["phases"] = phases;
+        auto labels = actionLabels;
+        for (const auto &key : {"back","forward"})
+            labels[key] = QString("%1 · salto de %2 s").arg(actionLabels[key].toString()).arg(settings["seconds"].toInt(10));
+        data["labels"] = labels;
         data["lastAction"] = flashes.contains(lastAction) ? lastAction : QString();
         data["api"] = online;
         data["basic"] = basic;
@@ -678,7 +697,11 @@ public:
     void complete(const QString &key = {},const QString &error = {})
     {
         if (!error.isEmpty()) Q_EMIT q->notice(error);
-        else if (!key.isEmpty()) flash("yt:"+key);
+        else {
+            if (!key.isEmpty()) flash("yt:"+key);
+            if (!midiTitle.isEmpty()) Q_EMIT q->midiCompleted(midiTitle);
+        }
+        midiTitle.clear();
         sending = false;
         QTimer::singleShot(0,this,[this]{ drain(); });
         if (basic && !online) QTimer::singleShot(100,this,[this]{queryBasic();});
@@ -701,6 +724,7 @@ public:
             complete({},"Não foi possível iniciar o YouTube Music.");
             return;
         }
+        if (!midiTitle.isEmpty()) midiTitle = "Abrindo o player";
         starting = clock.elapsed()+30000;
         problem.clear();
         complete();
@@ -729,7 +753,7 @@ public:
         });
     }
 
-    void playlist(const QString &action)
+    void playlist(const QString &action, bool midi)
     {
         if (!online || !info["bridge"].toBool()) {
             Q_EMIT q->notice("Abra o YouTube Music pelo atalho com a extensão para iniciar playlists.");
@@ -742,9 +766,13 @@ public:
         playlistBusy = true;
         auto payload = playlists[action].toObject();
         payload["kind"] = "playlist";
-        request("som31", payload,[this,action](int code,QJsonObject reply){
+        request("som31", payload,[this,action,midi,name=payload["name"].toString()](int code,QJsonObject reply){
             playlistBusy = false;
-            if (code == 200 && reply["ok"].toBool()) { flash(action); return; }
+            if (code == 200 && reply["ok"].toBool()) {
+                flash(action);
+                if (midi) Q_EMIT q->midiCompleted("Playlist · "+name);
+                return;
+            }
             const QMap<QString,QString> errors{{"missing","Abra a playlist na biblioteca ou informe o link."},
                 {"duplicate","Há nomes iguais. Escolha a playlist pelo link."},
                 {"button","Não encontrei o botão de reprodução da playlist."}};
@@ -767,6 +795,7 @@ public:
                 QString text = expected=="LIKE" ? "Curtida adicionada" :
                     expected=="DISLIKE" ? "Marcado como “Não gostei”" :
                     key=="like" ? "Curtida removida" : "“Não gostei” removido";
+                if (!midiTitle.isEmpty()) midiTitle = text;
                 Q_EMIT q->notice("YouTube Music  ·  "+text);
                 complete(key);
             });
@@ -841,13 +870,14 @@ public:
     {
         if (sending) return;
         while (!queue.isEmpty()) {
-            const auto [action,when] = queue.dequeue();
+            const auto [action,when,midi] = queue.dequeue();
             if (clock.elapsed()-when>3000) continue;
             const auto key = action.mid(3);
             const bool play = key=="toggle" || key=="play";
             if (starting && play) continue;
             if (key=="pause") starting = 0;
             const int delta = jump(key, settings["seconds"].toInt(10));
+            midiTitle = midi ? published["labels"][key].toString() : QString();
             sending = true;
             if (online && key!="raise") send(key,delta);
             else if (basic) viaMpris(key,delta);
@@ -857,7 +887,7 @@ public:
         }
     }
 
-    void enqueue(const QString &action)
+    void enqueue(const QString &action, bool midi = false)
     {
         if (action=="yt:connect") {
             if (online || pairing) return;
@@ -865,10 +895,10 @@ public:
             checkOwner();
             return;
         }
-        if (playlists.contains(action)) { playlist(action); return; }
+        if (playlists.contains(action)) { playlist(action,midi); return; }
         if (!action.startsWith("yt:") || !actions.contains(action.mid(3))) return;
         if (queue.size() >= 32) { Q_EMIT q->notice("Aguarde o YouTube Music responder."); return; }
-        queue.enqueue({action, clock.elapsed()});
+        queue.enqueue({action, clock.elapsed(), midi});
         drain();
     }
 
@@ -973,7 +1003,7 @@ public:
             if (op=="wheel") {
                 auto wheelOpts = cfg["wheels"].toObject();
                 static const QMap<QString,QPair<double,double>> bounds{
-                    {"sensitivity",{.1,4}},{"acceleration",{0,2}},{"bend",{1,35}},
+                    {"sensitivity",{.1,4}},{"acceleration",{0,2}},{"bend",{1,200}},
                     {"debounce",{0,80}},{"noise",{0,6}},{"encoding",{0,2}} };
                 if (key=="enabled" || key=="pitch" || key=="scratch" || key=="invert") {
                     if (!value.isBool()) return "Opção inválida.";
@@ -998,21 +1028,27 @@ public:
             } else if (op=="lights" && value.isBool()) {
                 cfg["lights"] = value;
             } else if (op=="led") {
-                if (!action.startsWith("yt:") || (!actions.contains(action.mid(3))
-                                                  && !playlists.contains(action))) return "Ação desconhecida.";
-                const auto states = args["states"].toArray();
-                const auto addr = args["key"].toArray();
-                if (!addr.isEmpty() && (addr.size()!=3 || addr[0].toInt(-1)<0 || addr[0].toInt()>15
-                    || (addr[1]!="note" && addr[1]!="cc") || addr[2].toInt(-1)<0 || addr[2].toInt()>127))
-                    return "Endereço MIDI inválido.";
-                if (states.size()!=(action=="yt:repeat" ? 3 : 2)) return "Confira os estados da luz.";
-                for (auto row : states) {
-                    if (row[0].toInt(-1)<0 || row[0].toInt()>2 || row[1].toDouble()<.2 || row[1].toDouble()>8)
-                        return "Confira os valores de frequência e modo.";
-                }
+                const bool youtube = action.startsWith("yt:") && (actions.contains(action.mid(3)) || playlists.contains(action));
+                const bool indicator = action=="bank:toggle" || action.startsWith("mix:profile-")
+                    || (action.startsWith("dev:select:sink:") && action.endsWith(':') && !action.section(':',3,3).isEmpty());
+                if (!youtube && !indicator) return "Ação desconhecida.";
                 auto leds = cfg["leds"].toObject();
-                leds[action] = QJsonObject{{"key",addr.isEmpty() ? QJsonValue() : QJsonValue(addr)},
-                                           {"states",states}};
+                if (args["reset"].toBool()) {
+                    leds.remove(action);
+                } else {
+                    const auto states = args["states"].toArray();
+                    const auto addr = args["key"].toArray();
+                    if (!addr.isEmpty() && (addr.size()!=3 || addr[0].toInt(-1)<0 || addr[0].toInt()>15
+                        || (addr[1]!="note" && addr[1]!="cc") || addr[2].toInt(-1)<0 || addr[2].toInt()>127))
+                        return "Endereço MIDI inválido.";
+                    if (states.size()!=(action=="yt:repeat" ? 3 : 2)) return "Confira os estados da luz.";
+                    for (auto row : states) {
+                        if (row[0].toInt(-1)<0 || row[0].toInt()>2 || row[1].toDouble()<.2 || row[1].toDouble()>8)
+                            return "Confira os valores de frequência e modo.";
+                    }
+                    leds[action] = QJsonObject{{"key",addr.isEmpty() ? QJsonValue() : QJsonValue(addr)},
+                                               {"states",states}};
+                }
                 cfg["leds"] = leds;
             } else return "Comando do player desconhecido.";
             controllers[uid] = cfg;
@@ -1029,5 +1065,5 @@ void Player::start() { d->start(); }
 void Player::configure(QJsonObject opts) { d->configure(opts); }
 QJsonObject Player::state() const { return d->published; }
 QString Player::command(QString op, QJsonObject args) { return d->command(op,args); }
-void Player::execute(QString action) { d->enqueue(action); }
+void Player::executeMidi(QString action) { d->enqueue(action,true); }
 void Player::wheel(QString port,QString key,int value) { d->wheel(port,key,value); }

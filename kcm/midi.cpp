@@ -135,6 +135,7 @@ struct Midi::Engine {
     QStringList serialNames;
     QVector<Pot> pots;
     int stable=0, candidate=-1;
+    QString output;
     bool started=false, sleeping=false;
     explicit Engine(Midi *owner):m(owner) {
         time.start();
@@ -155,7 +156,10 @@ struct Midi::Engine {
         Obj all=controllers(); all[uid]=port; opts["controllers"]=all;
     }
     Obj globals(const QString &uid) const {
-        return (uid=="main"?opts:controller(uid))["bindings"].toObject();
+        auto bindings = (uid=="main"?opts:controller(uid))["bindings"].toObject();
+        bindings.remove("mode:0");
+        bindings.remove("mode:1");
+        return bindings;
     }
     void setGlobals(const QString &uid,const Obj &g) {
         if (uid=="main") opts["bindings"]=g;
@@ -338,7 +342,7 @@ QString Midi::Engine::request(const QString &op,const Obj &a) {
     QString act=a["action"].toString(), uid=a["uid"].toString(editing);
     Obj c=controller(editing), hw=hardware(), st=settings();
     auto allowedAction=[&] {
-        static const QRegularExpression valid("^(cross|vol:[0-9]+|mute:[0-9]+|(?:bank|wheel|dev|level|silent|out|mode|mix|yt|cmd):.+)$");
+        static const QRegularExpression valid("^(cross|vol:[0-9]+|mute:[0-9]+|(?:bank|wheel|dev|level|silent|out|mix|yt|cmd):.+)$");
         if (!valid.match(act).hasMatch()) return false;
         if (isLocal(act) && act!="cross") {
             bool ok=false;
@@ -619,6 +623,7 @@ void Midi::Engine::midiEvent(const QString &uid,int k,int value) {
     if (act=="bank:toggle") {
         if (press && b["enabled"].toBool() && now-p.switched>=200) {
             p.switched=now; banks[uid]=1-banks.value(uid);
+            updateLeds();
             Q_EMIT m->notice("Detented · "+QString(banks[uid]?"Filter":"Bass"));
             Q_EMIT m->changed();
         }
@@ -706,10 +711,12 @@ void Midi::Engine::updateLeds() {
         if (!p.hw.output) continue;
         const Obj c=controller(id), leds=c["leds"].toObject(), bindings=globals(id);
         QHash<int,int> desired;
-        if (c["lights"].toBool(true) && (player["api"].toBool() || player["basic"].toBool())) {
+        if (c["lights"].toBool(true)) {
             Obj all=bindings; merge(all,leds);
             for (const auto &act:all.keys()) {
-                if (!act.startsWith("yt:")) continue;
+                const bool youtube=act.startsWith("yt:");
+                if (youtube && !player["api"].toBool() && !player["basic"].toBool()) continue;
+                if (!youtube && !leds.contains(act)) continue;
                 const Obj spec=leds[act].toObject();
                 int k=code(spec["key"].toArray());
                 if (k<0) {
@@ -717,7 +724,11 @@ void Midi::Engine::updateLeds() {
                     if (k<0 || !(k&128)) continue;
                 }
                 const int last=act=="yt:repeat"?2:1;
-                const int phase=qBound(0,phases[act].toInt(last),last);
+                int phase=qBound(0,phases[act].toInt(last),last);
+                if (act.startsWith("dev:select:sink:")) phase=QUrl::fromPercentEncoding(act.section(':',3,3).toUtf8())!=output;
+                else if (act.startsWith("mix:")) phase=act!="mix:"+pid();
+                else if (act=="bank:toggle") phase=!banks.value(id);
+                else if (!youtube) continue;
                 const Arr rule=spec["states"].toArray().at(phase).toArray();
                 int mode=rule.at(0).toInt(act=="yt:pause"?phase==last:phase!=last);
                 bool on=mode==1;
@@ -909,6 +920,11 @@ void Midi::feedback(int id,double volume,bool muted) {
     if (e->feedbackData.contains(id) && e->feedbackData.value(id)==value) return;
     e->feedbackData[id]=value;
     for (const QString &uid:e->connected.keys()) e->sendFeedback(uid,id,volume,muted);
+}
+void Midi::setOutput(QString output) {
+    if (e->output==output) return;
+    e->output=output;
+    e->updateLeds();
 }
 void Midi::lights(Obj youtubeState) {
     e->player=youtubeState;

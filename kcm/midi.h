@@ -16,6 +16,7 @@ public:
     QString command(QString op, QJsonObject args = {});
     void takeover(int id, double value);
     void feedback(int id, double volume, bool muted);
+    void setOutput(QString output);
     void lights(QJsonObject youtubeState);
     void stop();
 Q_SIGNALS:

@@ -3,18 +3,24 @@ import QtQuick
 import QtQuick.Controls as QQC
 import QtQuick.Layouts
 
-RowLayout {
+GridLayout {
     id: row
     required property var owner
     required property string actionKey
     required property string label
     property string detail: ""
+    property bool stacked: false
     readonly property var address: owner.keys[actionKey]
     readonly property bool waiting: owner.midi.learning === actionKey
     readonly property string binding: address ? ((address[1] === "note" ? "Nota " : "CC ") + address[2] + " · canal " + (address[0] + 1)) : ""
     Layout.fillWidth: true
-    spacing: 6
+    columns: stacked ? 2 : 3
+    columnSpacing: 6
+    rowSpacing: 2
+    Layout.minimumWidth: 0
     ColumnLayout {
+        Layout.columnSpan: row.stacked ? 2 : 1
+        Layout.minimumWidth: 0
         spacing: 1
         Layout.fillWidth: true
         QQC.Label {
@@ -33,6 +39,8 @@ RowLayout {
         }
     }
     QQC.Button {
+        Layout.fillWidth: row.stacked
+        Layout.minimumWidth: 0
         text: row.waiting ? "Cancelar" : (row.binding || "Associar")
         Accessible.name: text + " · " + row.label
         highlighted: row.waiting

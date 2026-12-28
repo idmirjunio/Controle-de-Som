@@ -131,8 +131,6 @@
       "args": [
         "--user",
         "-u",
-        "som31.service",
-        "-u",
         "som31-controle.service",
         "-n",
         "35",

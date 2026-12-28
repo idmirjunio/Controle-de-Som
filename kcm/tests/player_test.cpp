@@ -133,8 +133,13 @@ public:
         p.start();
         until([&]{return e.basic;});
         assert(e.info["title"]=="Teste básico" && e.info["position"]==17 && e.info["playing"].toBool());
-        p.execute("yt:toggle"); p.execute("yt:back30");
+        QStringList notifications;
+        QObject::connect(&p,&Player::midiCompleted,[&](const QString &title){ notifications.append(title); });
+        p.executeMidi("yt:toggle");
+        assert(p.command("execute",{{"action","yt:back5"}}).isEmpty());
+        p.executeMidi("yt:back30");
         until([&]{return basic.toggles==1 && basic.delta==-30000000 && !e.sending;});
+        assert(notifications==QStringList({"Reproduzir / pausar","Voltar 30 s"}));
         assert(e.token.isEmpty());
         // Bancada em porta efêmera. Não consultar nem modificar o player da sessão.
         e.probing=true;
@@ -150,7 +155,7 @@ public:
         qInfo("OK · MPRIS, autorização, WebSocket, biblioteca, token privado");
         for (const auto &key : actions) {
             if (key=="raise") continue;
-            p.execute("yt:"+key);
+            p.executeMidi("yt:"+key);
             until([&]{return !e.sending && e.queue.isEmpty();});
         }
         assert(server.requests.contains({"toggle-play",{}}));
@@ -161,15 +166,19 @@ public:
         assert(server.requests.contains({"switch-repeat",{{"iteration",2}}}));
         assert(server.requests.contains({"seek-to",{{"seconds",0}}}));
         assert(server.requests.contains({"fullscreen",{{"state",true}}}));
+        p.executeMidi("yt:dislike");
+        until([&]{return !e.sending;});
         assert(e.phase("yt:dislike")==0);
-        p.execute("yt:dislike");
+        p.executeMidi("yt:dislike");
         until([&]{return !e.sending;});
         assert(e.info["reaction"]=="INDIFFERENT");
-        p.execute("yt:playlist:full");
+        p.executeMidi("yt:playlist:full");
         until([&]{return !e.playlistBusy;});
         assert(server.requests.constLast().second["id"]=="ID_TEST");
+        assert(notifications.last()=="Playlist · full");
         assert(p.command("playlist",{{"name","Teste"},{"id","https://music.youtube.com/playlist?list=AB_123"}}).isEmpty());
         assert(!p.command("playlist",{{"name","Teste"},{"id","https://music.youtube.com/?x=1"}}).isEmpty());
+        assert(p.command("led",{{"action","dev:select:sink:fone:"},{"states",Arr{Arr{1,2},Arr{0,2}}}}).isEmpty());
         assert(p.command("led",{{"action","yt:repeat"},{"states",Arr{Arr{2,.5},Arr{1,2},Arr{0,2}}}}).isEmpty());
         assert(p.command("removePlaylist",{{"action","yt:playlist:full"}}).isEmpty());
         assert(!e.opts["bindings"].toObject().contains("yt:playlist:full"));
@@ -184,12 +193,19 @@ public:
         p.wheel("main","wheel:1:edge",127);
         until([&]{return e.progress=="Pitch bend";});
         assert(server.requests.constLast().second["amount"].toDouble()<0);
+        assert(p.command("wheel",{{"key","bend"},{"value",200}}).isEmpty());
+        assert(!p.command("wheel",{{"key","bend"},{"value",201}}).isEmpty());
+        Gesture gesture;
+        for(int i=0;i<4;++i) gesture.feed("main:1","edge",63,wheelOptions(e.opts,"main"),i);
+        assert(gesture.poll(25)["amount"]==2.);
+        const auto confirmed=notifications.size();
         server.revoked=true;
-        p.execute("yt:toggle");
+        p.executeMidi("yt:toggle");
         until([&]{return e.token.isEmpty() && !e.sending;});
+        assert(notifications.size()==confirmed);
         assert(!e.online && !readObject(e.privatePath).contains("token"));
         assert(basic.toggles==1);
-        p.execute("yt:toggle");
+        p.executeMidi("yt:toggle");
         until([&]{return basic.toggles==2;});
         qInfo("OK · scratch, 10 mil giros, soltura, pitch bend, revogação sem duplicar ação");
     }

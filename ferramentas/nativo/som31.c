@@ -15,7 +15,7 @@
 #define FADE 1920
 #define COUNT 11
 typedef struct { double gain, delay, b[COUNT][5]; } Settings;
-typedef struct { double cinema,swap,reverse,inverted; Settings ch[4]; } Preset;
+typedef struct { double reserved,swap,reverse,inverted; Settings ch[4]; } Preset;
 typedef struct {
     _Atomic uint32_t seq,rate,tick,clips;
     float in[6],out[4];
@@ -30,8 +30,6 @@ typedef struct { Preset cfg; Tone tone[4][TONE_SLOTS]; ToneChannel tone_state[4]
 typedef struct {
     float *p[10]; Panel *ui;
     Bank bank[2]; int current,fade,pos; uint32_t seen;
-    double center;
-    int hold;
 } Engine;
 static LADSPA_Handle create(const LADSPA_Descriptor *d,unsigned long hz){
     (void)d;
@@ -52,7 +50,7 @@ static void connect_port(LADSPA_Handle h,unsigned long i,float *buf){if(i<10)((E
 static void reset(LADSPA_Handle h){
     Engine *e=h;
     memset(e->bank,0,sizeof(e->bank));
-    e->pos=e->fade=e->current=e->seen=e->hold=0;e->center=0;
+    e->pos=e->fade=e->current=e->seen=0;
 }
 static void read_cfg(Engine *e){
     Panel *u=e->ui;unsigned seq=atomic_load(&u->seq);
@@ -78,11 +76,10 @@ static inline double section(double x, const double *b, Hist *s){
     s->x2=s->x1;s->x1=x;s->y2=s->y1;s->y1=y;
     return y;
 }
-static inline void process(Bank *b,const double *in,double *out,int pos,double center){
+static inline void process(Bank *b,const double *in,double *out,int pos){
     const Preset *p=&b->cfg;
     double l=in[0]+.70710678*in[4], r=in[1]+.70710678*in[5];
-    // Le graves antes dos EQs. O centro sintetizado não é somado duas vezes ao sub.
-    double src[4]={l,r,in[2]+.25*p->cinema*center*(in[0]+in[1]),
+    double src[4]={l,r,in[2],
         .5*(l+r)+.5*in[2]+in[3]};
     for(int c=0;c<4;c++){
         double x=src[c];
@@ -100,7 +97,6 @@ static inline void process(Bank *b,const double *in,double *out,int pos,double c
 static void run(LADSPA_Handle h,unsigned long n){
     Engine *e=h; Panel *u=e->ui;read_cfg(e);
     float inpk[6]={0},outpk[4]={0};unsigned hot=0;
-    int multi=u->multi,testing=u->testing;
     for(unsigned long k=0;k<n;k++){
         double in[6],a[4],b[4];
         for(int j=0;j<6;j++){
@@ -108,13 +104,9 @@ static void run(LADSPA_Handle h,unsigned long n){
             in[j]=isfinite(x)?x:0;
             if(fabs(in[j])>inpk[j])inpk[j]=fabs(in[j]);
         }
-        if(multi || fabs(in[2])+fabs(in[3])+fabs(in[4])+fabs(in[5])>1e-8)e->hold=24000;
-        if(e->hold)e->hold--;
-        double target=(e->hold||testing)?0.0:1.0;
-        e->center+=(target-e->center)*.003;
-        process(&e->bank[e->current],in,a,e->pos,e->center);
+        process(&e->bank[e->current],in,a,e->pos);
         if(e->fade){
-            process(&e->bank[1-e->current],in,b,e->pos,e->center);
+            process(&e->bank[1-e->current],in,b,e->pos);
             double t=(double)e->fade/FADE;
             for(int j=0;j<4;j++)a[j]=t*a[j]+(1-t)*b[j];
             if(!--e->fade)e->current=1-e->current;

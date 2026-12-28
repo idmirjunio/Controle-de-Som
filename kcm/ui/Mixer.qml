@@ -98,6 +98,11 @@ Item {
         spacing: root.gap
         RowLayout {
             Layout.fillWidth: true
+            C.Label {
+                text: "Perfil de mixagem"
+                font.bold: true
+                textFormat: Text.PlainText
+            }
             C.ComboBox {
                 id: chooser
                 Layout.fillWidth: true
@@ -159,22 +164,31 @@ Item {
                 Timer { id: endTimer; interval: 200; onTriggered: flick.contentX = Math.max(0,flick.contentWidth-flick.width) }
             }
         }
-        RowLayout {
+        C.Frame {
             visible: !!root.profile.crossfader_enabled
             Layout.fillWidth: true
-            C.Label { text: "A"; font.bold: true }
-            C.Slider {
-                id: cross
-                Layout.fillWidth: true
-                value: root.profile.crossfader_position ?? 0.5
-                onMoved: root.mix("cross",Math.abs(value-.5)<.013 ? .5 : value)
-                Accessible.name: "Transição de A para B"
+            padding: K.Units.smallSpacing
+            background: Rectangle {
+                color: "transparent"
+                radius: 6
+                border.color: Qt.alpha(K.Theme.textColor, .3)
             }
-            C.Label { text: "B"; font.bold: true }
-            C.ToolButton {
-                icon.name: "edit-undo"
-                Accessible.name: "Centralizar"
-                onClicked: root.mix("cross",.5)
+            RowLayout {
+                anchors.fill: parent
+                C.Label { text: "A"; font.bold: true }
+                C.Slider {
+                    id: cross
+                    Layout.fillWidth: true
+                    value: root.profile.crossfader_position ?? 0.5
+                    onMoved: root.mix("cross",Math.abs(value-.5)<.013 ? .5 : value)
+                    Accessible.name: "Transição de A para B"
+                }
+                C.Label { text: "B"; font.bold: true }
+                C.ToolButton {
+                    icon.name: "edit-undo"
+                    Accessible.name: "Centralizar"
+                    onClicked: root.mix("cross",.5)
+                }
             }
         }
         Flickable {
@@ -314,6 +328,7 @@ Item {
                                 opacity: .8
                                 text: {
                                     if (strip.cross) return "Transição A/B"
+                                    if (strip.ch.master) return "Saída padrão do KDE"
                                     if (strip.detent) {
                                         const b=strip.ch.eq_binding || {}
                                         if (b.scope!=="tone") return (b.hz || 0)+" Hz"
@@ -441,15 +456,22 @@ Item {
                 ColumnLayout {
                     visible: root.current.knob_type !== "detented" && !root.current.usbCross
                     Layout.fillWidth: true
+                    C.CheckBox {
+                        text: "Master · saída padrão do KDE"
+                        enabled: !!root.current.master || !root.channels.some(c => c.master)
+                        checked: !!root.current.master
+                        onClicked: root.mix("master", checked)
+                    }
                     C.ComboBox {
+                        visible: !root.current.master
                         Layout.fillWidth: true
                         model: ["Sem grupo","Grupo A","Grupo B"]
                         currentIndex: Math.max(0,["none","a","b"].indexOf(root.current.cross_side))
                         onActivated: i => root.mix("side",["none","a","b"][i])
                     }
-                    K.Heading { level: 3; text: "Aplicativos" }
+                    K.Heading { visible: !root.current.master; level: 3; text: "Aplicativos" }
                     Repeater {
-                        model: setup.visible ? root.listApps() : []
+                        model: setup.visible && !root.current.master ? root.listApps() : []
                         RowLayout {
                             id: appRow
                             required property string modelData
@@ -467,10 +489,10 @@ Item {
                             }
                         }
                     }
-                    C.Button { text: "Digitar nome…"; onClicked: root.edit("app","Aplicativo como aparece no KDE","") }
-                    K.Heading { level: 3; text: "Dispositivo de áudio" }
+                    C.Button { visible: !root.current.master; text: "Digitar nome…"; onClicked: root.edit("app","Aplicativo como aparece no KDE","") }
+                    K.Heading { visible: !root.current.master; level: 3; text: "Dispositivo de áudio" }
                     Repeater {
-                        model: setup.visible ? (root.shared.devices || []).filter(d=>d.kind!=="card") : []
+                        model: setup.visible && !root.current.master ? (root.shared.devices || []).filter(d=>d.kind!=="card") : []
                         C.CheckBox {
                             required property var modelData
                             readonly property string key: modelData.kind+":"+modelData.name

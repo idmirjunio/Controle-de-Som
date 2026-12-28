@@ -26,6 +26,8 @@ def compare(actual, reference, case, route):
     coefficients = struct.Struct(f'={n}d')
     expected = struct.unpack_from(f'<{n}d', reference, 64)
     for i, (a, b) in enumerate(zip(coefficients.unpack_from(actual, 64), expected)):
+        if route == 0 and i == 0:
+            b = 0.0  # The former Cinema flag is now reserved.
         assert math.isclose(a, b, abs_tol=2e-10), (where, i, a, b)
     for slot in range(24):
         offset = 64 + coefficients.size + 88 * slot

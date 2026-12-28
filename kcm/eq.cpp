@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "eq.h"
 #include <QDir>
+#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QSaveFile>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
@@ -24,8 +26,7 @@ using Array = QJsonArray;
 using Value = QJsonValue;
 constexpr double pi = 3.14159265358979323846;
 constexpr int panelSize = 4096, sampleRate = 48000, toneSlots = 6;
-const QStringList routeIds{"som31", "estereo-verde", "estereo-rosa", "estereo-duplo"};
-const QStringList profiles{"musica", "cinema", "verde", "rosa", "duplo"};
+const QStringList profiles{"musica", "verde", "rosa", "duplo"};
 const QString invalid = QStringLiteral("Perfil incompleto ou com valores fora dos limites.");
 const QString unavailable = QStringLiteral("Este ajuste não está disponível no perfil atual.");
 const QString rejected = QStringLiteral("Ajuste inválido.");
@@ -40,25 +41,24 @@ QString pagePath(int output)
 {
     const auto runtime = qEnvironmentVariable("XDG_RUNTIME_DIR", "/run/user/" + QString::number(getuid()));
     const auto base = qEnvironmentVariable("SOM31_PANEL", runtime + "/som31/painel.bin");
-    return output ? base + "." + profiles[output + 1] : base;
+    return output ? base + "." + profiles[output] : base;
 }
 
-int profileIndex(const Object &data, int output)
+// Keep existing knob assignments when importing the active legacy 3.1 profile.
+QString bindingKey(const Object &data, int output)
 {
-    return output ? output + 1 : data["mode"].toInt();
+    return output ? profiles[output] : data["surroundBinding"].toString();
 }
 
 Object profileAt(const Object &data, int index)
 {
-    return index < 2 ? data["profiles"][index].toObject() : data["stereo"][profiles[index]].toObject();
+    return index == 0 ? data["surround"].toObject() : data["stereo"][profiles[index]].toObject();
 }
 
 void putProfile(Object &data, int index, const Object &profile)
 {
-    if (index < 2) {
-        auto modes = data.value("profiles").toArray();
-        modes[index] = profile;
-        data["profiles"] = modes;
+    if (index == 0) {
+        data["surround"] = profile;
     } else {
         auto stereo = data.value("stereo").toObject();
         stereo[profiles[index]] = profile;
@@ -105,8 +105,8 @@ void addStereo(Object &d)
 Object defaults()
 {
     Object p = newProfile(false);
-    Object d{{"version",1}, {"mode",0}, {"swap",true}, {"reverse",true},
-             {"inverted",true}, {"profiles",Array{p,p}}};
+    Object d{{"version",2}, {"surroundBinding","musica"}, {"swap",true}, {"reverse",true},
+             {"inverted",true}, {"surround",p}};
     addStereo(d);
     return d;
 }
@@ -123,12 +123,12 @@ bool integer(const Value &v, int high)
 
 bool validate(const Object &data)
 {
-    if (data["version"].toInt() != 1 || !integer(data["mode"],1) || !data["swap"].isBool()
+    if (data["version"].toInt() != 2 || (data["surroundBinding"] != "musica" && data["surroundBinding"] != "cinema") || !data["swap"].isBool()
         || !data["reverse"].isBool() || !data["inverted"].isBool()
-        || data["profiles"].toArray().size() != 2 || data["stereo"].toObject().size() != 3) return false;
-    for (int k = 0; k < 5; ++k) {
+        || data["stereo"].toObject().size() != 3) return false;
+    for (int k = 0; k < profiles.size(); ++k) {
         const Object p = profileAt(data,k);
-        const bool stereo = k >= 2;
+        const bool stereo = k != 0;
         const Array channels = p["channels"].toArray();
         if (!p["link"].isBool() || channels.size() != (stereo ? 2 : 4)) return false;
         if (p.contains("tone_knobs") && !p["tone_knobs"].isArray()) return false;
@@ -172,6 +172,14 @@ QString readFile(const QString &path, Object &result, bool *full = nullptr)
     if (f.size() > 131072) return "Arquivo de perfil muito grande.";
     auto data = QJsonDocument::fromJson(f.read(131073)).object();
     if (full) *full = data.contains("stereo");
+    if (data["version"].toInt() == 1) {
+        const auto legacy = data.take("profiles").toArray();
+        const auto mode = data.take("mode");
+        if (legacy.size() != 2 || !integer(mode,1)) return invalid;
+        data["surround"] = legacy.at(mode.toInt());
+        data["surroundBinding"] = mode.toInt() ? "cinema" : "musica";
+        data["version"] = 2;
+    }
     addStereo(data);
     if (!validate(data)) return invalid;
     result = data;
@@ -248,7 +256,7 @@ struct Tone {
     Coeff peak, detector;
 };
 struct Surround {
-    double cinema, swap, reverse, inverted;
+    double reserved, swap, reverse, inverted;
     Channel ch[4];
 };
 struct Stereo {
@@ -374,7 +382,7 @@ struct Page {
     void publish(const Object &data, int output, int solo)
     {
         if (!mem) return;
-        const Object p = profileAt(data,profileIndex(data,output));
+        const Object p = profileAt(data,output);
         const Array channels = p["channels"].toArray();
         Stereo stereo{};
         Surround surround{};
@@ -384,7 +392,6 @@ struct Page {
                 stereo.ch[i] = buildChannel(channels[i].toObject(),i,solo);
             }
         } else {
-            surround.cinema = data["mode"].toInt();
             surround.swap = data["swap"].toBool();
             surround.reverse = data["reverse"].toBool();
             surround.inverted = data["inverted"].toBool();
@@ -419,12 +426,12 @@ Object toneSetting(const Object &binding, const QString &key)
 bool syncBindings(Object &data, const QMap<int,Object> &bindings, const QList<int> &order)
 {
     bool changed = false;
-    for (int k=0; k<5; k++) {
+    for (int k=0; k<profiles.size(); k++) {
         Array tones;
         for (int id : order) {
             const auto b = bindings.value(id);
             if (b["scope"] != "tone" || b["outputs"].toArray().isEmpty()) continue;
-            auto t = toneSetting(b,profiles[k]);
+            auto t = toneSetting(b,bindingKey(data,k));
             t["outputs"] = b["outputs"];
             t["category"] = b["category"];
             tones.append(t);
@@ -457,14 +464,14 @@ QMap<int,int> targets(const Object &p, const Object &b)
 
 Object gainInfo(const Object &data, int output, const Object &b)
 {
-    const auto k = profileIndex(data,output);
+    const auto k = output;
     const Object p = profileAt(data,k);
     const auto outputs = b["outputs"].toArray();
     bool available = false, mixed = false;
     double value = 0, maximum = 6;
     Array states;
     if (b["scope"]=="tone") {
-        const auto selected = toneSetting(b,profiles[k]);
+        const auto selected = toneSetting(b,bindingKey(data,k));
         const auto enabled = physical(data,output);
         maximum = 0;
         for (int i=0; i<4; ++i) {
@@ -508,7 +515,7 @@ void setBands(Array &channels, int i, const Array &bands, bool link)
 Array catalog(const Object &data)
 {
     QMap<double,Array> byFreq;
-    for (int k=0; k<5; ++k) {
+    for (int k=0; k<profiles.size(); ++k) {
         const auto channels = profileAt(data,k).value("channels").toArray();
         for (int i=0; i<channels.size(); ++i)
             for (const Value &b : channels[i]["bands"].toArray()) {
@@ -577,24 +584,60 @@ struct Equalizer::Impl {
     Equalizer &owner;
     Object data=defaults();
     Page pages[4];
-    int output=0, selected=0, solo=-1, pending=-1, pendingMode=-1;
+    int output=0, selected=0, solo=-1;
+    QString device, title, serial, layout;
+    QProcess filter;
+    QTimer deadline;
+    bool linked=false;
     QMap<int,Object> bindings;
     QList<int> order;
     QTimer meter, saveTimer, testDeadline;
     QElapsedTimer clock;
     QProcess *test=nullptr;
     quint32 lastTick=0, clips=0;
-    qint64 lastActive=-1000, flash=0, timeout=0, lastCheck=-2000;
+    qint64 lastActive=-1000, flash=0, lastCheck=-2000;
     bool watching=false, multi=false, hasMulti=false, valid=true;
     QString saved="Salvamento automático";
     Array levels;
     mutable Object snapshot, graph, graphChannel;
-    int profileId() const { return profileIndex(data,output); }
-    Object profile() const { return profileAt(data,profileId()); }
-    bool online() const { return pages[0].mem!=nullptr; }
+    Object profile() const { return profileAt(data,output); }
+    bool online() const { return linked && pages[0].mem; }
+    // Legacy files describe the wiring of two jacks. Named channels on a
+    // system sink already specify their position, independently of that wiring.
+    Object routedData() const {
+        auto routed=data;
+        for (auto key:{"swap","reverse","inverted"}) routed[key]=false;
+        return routed;
+    }
     explicit Impl(Equalizer &eq): owner(eq)
     {
         clock.start();
+        filter.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        deadline.setSingleShot(true);
+        QObject::connect(&deadline,&QTimer::timeout,&owner,[this]{
+            filter.kill();
+            Q_EMIT owner.notice("Não foi possível vincular o filtro à saída selecionada.");
+        });
+        QObject::connect(&filter,&QProcess::readyReadStandardOutput,&owner,[this]{
+            if (filter.canReadLine() && filter.readLine().trimmed()=="ready") {
+                deadline.stop();
+                linked=true;
+                Q_EMIT owner.changed();
+            }
+        });
+        QObject::connect(&filter,&QProcess::finished,&owner,[this]{
+            deadline.stop();
+            linked=false;
+            stopTest(false);
+            Q_EMIT owner.changed();
+        });
+        QObject::connect(&filter,&QProcess::errorOccurred,&owner,[this](QProcess::ProcessError error){
+            if (error==QProcess::FailedToStart) {
+                deadline.stop();
+                Q_EMIT owner.notice("Não foi possível iniciar o filtro de áudio.");
+                Q_EMIT owner.changed();
+            }
+        });
         saveTimer.setSingleShot(true);
         saveTimer.setInterval(280);
         testDeadline.setSingleShot(true);
@@ -619,8 +662,51 @@ struct Equalizer::Impl {
         poll();
         meter.start(220);
     }
+    void stopFilter()
+    {
+        // An intentional stop (including destruction) must not publish state
+        // via finished() while the session tears down its timers and clients.
+        const QSignalBlocker block(filter);
+        deadline.stop();
+        if (filter.state()!=QProcess::NotRunning) {
+            filter.terminate();
+            if (!filter.waitForFinished(300)) {filter.kill();filter.waitForFinished(300);}
+        }
+        linked=false;
+    }
+    void setDevice(QString name, QString description, QString id, QStringList channels)
+    {
+        stopTest(false);
+        stopFilter();
+        if (solo>=0) {solo=-1;publish();}
+        device=name;
+        title=description.isEmpty() ? name : description;
+        serial=id;
+        layout.clear();
+        channels.sort();
+        if (channels==QStringList{"front-left","front-right"}) layout="stereo";
+        else if (channels==QStringList{"aux0","aux1"}) layout="aux";
+        else if (channels==QStringList{"front-center","front-left","front-right","lfe"}) layout="3.1";
+        // Reuse the existing stereo EQ bank without advertising a card profile.
+        output=layout=="3.1" ? 0 : 1;
+        selected=0;
+        levels={};
+        lastActive=-1000;
+        flash=0;
+        snapshot={};
+        publish();
+        if (pages[output].mem && !device.isEmpty() && !layout.isEmpty() && !serial.isEmpty()) {
+            lastTick=pages[output].get(8);
+            clips=pages[output].get(12);
+            const auto dir=qEnvironmentVariable("SOM31_ENGINE_DIR",QCoreApplication::applicationDirPath());
+            deadline.start(3500);
+            filter.start(dir+"/som31-filtro",{serial,layout});
+        }
+        Q_EMIT owner.changed();
+    }
     void shutdown()
     {
+        stopFilter();
         meter.stop();
         stopTest(false);
         if (solo>=0) { solo=-1; publish(); }
@@ -640,7 +726,7 @@ struct Equalizer::Impl {
     void publish(bool all=false)
     {
         for (int i=0; i<4; ++i)
-            if (all || i==output) pages[i].publish(data,i,i==output ? solo : -1);
+            if (all || i==output) pages[i].publish(routedData(),i,i==output ? solo : -1);
     }
     void update(bool persist, bool all=false)
     {
@@ -655,9 +741,9 @@ struct Equalizer::Impl {
     void refreshPages()
     {
         struct stat st{};
-        if (online() && !lstat(QFile::encodeName(pagePath(0)).constData(),&st)
+        if (pages[0].mem && !lstat(QFile::encodeName(pagePath(0)).constData(),&st)
             && st.st_ino==pages[0].inode && st.st_size==panelSize) return;
-        const bool wasOnline=online();
+        const bool wasOnline=pages[0].mem;
         if (test) stopTest(false);
         for (auto &p : pages) p.close();
         for (int i=0; i<4; ++i)
@@ -678,36 +764,13 @@ struct Equalizer::Impl {
             lastCheck=now;
             refreshPages();
         }
-        const int current=online() ? pages[0].mem[4095] : -1;
-        if (current>=0 && current<4 && current!=output) {
-            if (test) stopTest(false);
-            if (solo>=0) { solo=-1; publish(); }
-            output=current;
-            if (output) selected=std::min(selected,1);
-            levels={};
-            lastActive=-1000;
-            flash=0;
-            lastTick=pages[output].get(8);
-            clips=pages[output].get(12);
-            snapshot={};
-            Q_EMIT owner.changed();
-        }
-        if (pending>=0 && (current==pending || now>=timeout)) {
-            const bool success=current==pending;
-            const int desired=pendingMode;
-            pending=pendingMode=-1;
-            meter.setInterval(watching ? 65 : 220);
-            if (!success) Q_EMIT owner.notice("A troca de perfil falhou.");
-            if (success && desired>=0 && output==0) owner.command("mode",{{"value",desired}});
-            else Q_EMIT owner.changed();
-        }
         if (!watching || !online()) return;
         auto &page=pages[output];
         const auto tick=page.get(8), peak=page.get(12);
         if (peak!=clips) { clips=peak; flash=now+1500; }
         if (tick!=lastTick) { lastTick=tick; lastActive=now; }
         const bool active=now-lastActive<280;
-        const Array map=output ? Array{0,1} : mapping(data);
+        const Array map=output ? Array{0,1} : Array{0,1,2,3};
         Array next;
         for (const Value &i : map) {
             float mag=0;
@@ -724,9 +787,9 @@ struct Equalizer::Impl {
         if (snapshot.isEmpty()) {
             const auto p=profile();
             Object gains;
-            for (int id : order) gains[QString::number(id)]=gainInfo(data,output,bindings.value(id));
-            snapshot = {{"output",output},{"mode",data["mode"]},{"key",profiles[profileId()]},{"profile",p},
-                {"physical",physical(data,output)},{"gains",gains},{"catalog",catalog(data)},
+            for (int id : order) gains[QString::number(id)]=gainInfo(routedData(),output,bindings.value(id));
+            snapshot = {{"output",output},{"key",bindingKey(data,output)},{"profile",p},
+                {"physical",physical(routedData(),output)},{"gains",gains},{"catalog",catalog(data)},
                 {"inverted",data["inverted"]},{"reverse",data["reverse"]},{"swap",data["swap"]},
                 {"selected",selected},{"solo",solo}};
         }
@@ -743,55 +806,28 @@ struct Equalizer::Impl {
         result["status"]=saved;
         result["valid"]=valid;
         result["busy"]=test!=nullptr;
-        result["pending"]=pending;
+        result["device"]=device;
+        result["deviceTitle"]=title;
+        result["layout"]=layout;
+        result["pending"]=deadline.isActive() ? output : -1;
         return result;
     }
 
-    QString changeOutput(int i, int mode=-1)
-    {
-        if (i<0 || i>=4) return rejected;
-        if (i==output) return {};
-        pending=i;
-        pendingMode=mode;
-        timeout=clock.elapsed()+2200;
-        meter.setInterval(50);
-        auto *proc = new QProcess(&owner);
-        auto done = [this,proc,i](bool ok) {
-            QObject::disconnect(proc,nullptr,&owner,nullptr);
-            proc->deleteLater();
-            if (!ok && pending==i) {
-                pending=pendingMode=-1;
-                meter.setInterval(watching ? 65 : 220);
-                Q_EMIT owner.notice("Verifique a saída Caixa de som nas configurações de áudio.");
-                Q_EMIT owner.changed();
-            }
-        };
-        QObject::connect(proc,&QProcess::finished,&owner,[done](int code,QProcess::ExitStatus status){
-            done(code==0 && status==QProcess::NormalExit);
-        });
-        QObject::connect(proc,&QProcess::errorOccurred,&owner,[done](QProcess::ProcessError e){
-            if (e==QProcess::FailedToStart) done(false);
-        });
-        QTimer::singleShot(2000,proc,&QProcess::kill);
-        proc->start("pactl",{"set-card-profile","som31.placa",routeIds.at(i)});
-        Q_EMIT owner.changed();
-        return {};
-    }
     QString startTest()
     {
         const auto c=profile().value("channels")[selected];
-        if (!online() || c["mute"].toBool() || !c["level"].toDouble() || pages[0].mem[4095]!=output)
+        if (!online() || c["mute"].toBool() || !c["level"].toDouble())
             return "Verifique a saída, o volume e o mudo desta caixa.";
         const int count=output ? 2 : 6;
         test=new QProcess(&owner);
         pages[output].set(60,1);
-        pages[output].publish(data,output,selected);
+        pages[output].publish(routedData(),output,selected);
         QObject::connect(test,&QProcess::finished,&owner,[this](int code,QProcess::ExitStatus status) {
             stopTest(code!=0 || status!=QProcess::NormalExit);
         });
         QObject::connect(test,&QProcess::errorOccurred,&owner,[this](QProcess::ProcessError){stopTest(true);});
         testDeadline.start(5500);
-        test->start("pw-play",{"--target","som31.caixas","--properties",
+        test->start("pw-play",{"--target",serial,"--properties",
             "{ node.dont-fallback=true node.dont-move=true node.name=som31.teste application.name=\"Teste de caixas\" }",
             "--raw","--format","f32","--channels",QString::number(count),"--rate","48000",
             "--channel-map",output ? "FL,FR" : "FL,FR,FC,LFE,RL,RR","-"});
@@ -818,7 +854,7 @@ struct Equalizer::Impl {
         const int id=args["id"].toInt(-1);
         if (!bindings.contains(id) || !args["db"].isDouble()) return rejected;
         const Object b=bindings.value(id);
-        const auto info=gainInfo(data,output,b);
+        const auto info=gainInfo(routedData(),output,b);
         if (!info["available"].toBool()) return {};
         const double maximum=info["max"].toDouble();
         double db=args["db"].toDouble();
@@ -827,7 +863,7 @@ struct Equalizer::Impl {
         if (b["scope"]=="tone") {
             auto next=b;
             auto settings=b["profiles"].toObject();
-            const auto key=profiles[profileId()];
+            const auto key=bindingKey(data,output);
             auto current=toneSetting(b,key);
             if (current.value("gain").toDouble()==db) return {};
             current["gain"]=db;
@@ -850,7 +886,7 @@ struct Equalizer::Impl {
             }
             p["channels"]=channels;
             if (profile()==p) return {};
-            putProfile(data,profileId(),p);
+            putProfile(data,output,p);
             update(true);
         }
         return {};
@@ -861,6 +897,11 @@ Equalizer::Equalizer(QObject *parent): QObject(parent),d(std::make_unique<Impl>(
 Equalizer::~Equalizer() { d->shutdown(); }
 void Equalizer::start() { d->start(); }
 Object Equalizer::state() const { return d->state(); }
+
+void Equalizer::setDevice(QString name, QString title, QString serial, QStringList channels)
+{
+    d->setDevice(name,title,serial,channels);
+}
 
 void Equalizer::setMultichannel(bool active)
 {
@@ -900,7 +941,7 @@ QString Equalizer::command(QString op, Object args)
 {
     if (op=="watch" || op=="leave") {
         d->watching=op=="watch" && args.value("on").toBool(true);
-        const int period = d->pending >= 0 ? 50 : (d->watching ? 65 : 220);
+        const int period = d->watching ? 65 : 220;
         if (d->meter.interval() != period) d->meter.setInterval(period);
         if (!d->watching) {
             d->stopTest(false);
@@ -912,14 +953,11 @@ QString Equalizer::command(QString op, Object args)
         return {};
     }
     if (op=="stopTest") {d->stopTest(false); return {};}
-    if (d->test || d->pending>=0) return "Aguarde o fim do teste ou da troca de perfil.";
-    // Synchronize a profile selected from KDE before applying a physical control.
-    if (d->online() && d->pages[0].mem[4095]!=d->output) d->poll();
+    if (d->test) return "Aguarde o fim do teste.";
     const Value value=args.value("value");
     const int idx=d->selected;
     const bool stereo=d->output!=0;
     if (op=="gain") return d->gain(args);
-    if (op=="output") return d->changeOutput(value.toInt(-1));
     if (op=="test") return d->startTest();
     if (op=="save") {
         auto error=d->save();
@@ -938,10 +976,10 @@ QString Equalizer::command(QString op, Object args)
         bool full=false;
         if (auto error=readFile(path,imported,&full); !error.isEmpty()) return error;
         auto next=d->data;
-        next["profiles"]=imported.value("profiles");
-        next["mode"]=imported.value("mode");
+        next["surround"]=imported.value("surround");
+        next["surroundBinding"]=imported.value("surroundBinding");
         if (full) {
-            for (int k=2; k<5; ++k) {
+            for (int k=1; k<profiles.size(); ++k) {
                 auto p=profileAt(imported,k);
                 p["flip"]=profileAt(next,k).value("flip");
                 putProfile(next,k,p);
@@ -957,7 +995,7 @@ QString Equalizer::command(QString op, Object args)
     }
 
     auto next=d->data;
-    const int k=d->profileId();
+    const int k=d->output;
     auto p=d->profile();
     auto channels=p.value("channels").toArray();
     auto channel=channels.at(idx).toObject();
@@ -966,23 +1004,15 @@ QString Equalizer::command(QString op, Object args)
     if (op=="route") {
         const auto action=args.value("action").toString();
         const auto type=action.section(':',0,0), tail=action.section(':',1,1);
-        if (type=="out" && tail=="next") return d->changeOutput((d->output+1)%4);
         bool ok=false;
         const int i=tail.toInt(&ok);
         if (!ok || i<0) return rejected;
-        if (type=="out") return d->changeOutput(i);
-        if (type=="mode" && i<2)
-            return stereo ? d->changeOutput(0,i) : command("mode",{{"value",i}});
         if (i>=channels.size()) return {};
         auto target=channels.at(i).toObject();
         if (type=="level" && number(value,0,127)) target["level"]=std::round(value.toDouble()*100/127.);
         else if (type=="silent") target["mute"]=!target.value("mute").toBool();
         else return rejected;
         channels[i]=target;
-    } else if (op=="mode" && !stereo) {
-        if (!integer(value,1)) return rejected;
-        d->solo=-1;
-        next["mode"]=value;
     } else if (op=="select") {
         if (!integer(value,channels.size()-1)) return rejected;
         d->selected=value.toInt();
@@ -995,16 +1025,12 @@ QString Equalizer::command(QString op, Object args)
         d->solo=value.toBool() ? idx : -1;
         d->update(false);
         return {};
-    } else if (op=="clone" && !stereo) {
-        putProfile(next,1-k,p);
     } else if (op=="restore") {
         auto replacement=newProfile(stereo);
         if (stereo) replacement["flip"]=p.value("flip");
         p=replacement;
         channels=p.value("channels").toArray();
         d->solo=-1;
-    } else if (op=="wiring" && !stereo) {
-        for (auto field : {"swap","reverse","inverted"}) next[field]=args.value(field);
     } else if (op=="flip" && stereo && integer(args.value("side"),1)) {
         auto flip=p.value("flip").toArray();
         flip[args.value("side").toInt()]=value;
@@ -1050,7 +1076,7 @@ QString Equalizer::command(QString op, Object args)
     } else if (op=="copy") {
         const int out=args.value("output").toInt(d->output);
         if (out<0 || out>=4 || (out!=0)!=stereo) return rejected;
-        const int dest=profileIndex(next,out);
+        const int dest=out;
         auto target=profileAt(next,dest);
         auto others=target.value("channels").toArray();
         if (!integer(value,others.size()-1)) return rejected;
@@ -1067,9 +1093,9 @@ QString Equalizer::command(QString op, Object args)
 
     p["channels"]=channels;
     putProfile(next,k,p);
-    if (op=="clone" || op=="restore") syncBindings(next,d->bindings,d->order);
+    if (op=="restore") syncBindings(next,d->bindings,d->order);
     if (!validate(next)) return invalid;
     d->data=next;
-    d->update(true,op=="wiring" || op=="copy");
+    d->update(true,op=="copy");
     return {};
 }

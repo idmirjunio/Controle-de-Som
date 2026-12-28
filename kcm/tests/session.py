@@ -25,6 +25,11 @@ def until(fn):
     raise RuntimeError('State did not converge')
 def pactl(*args):
     return sp.check_output(['pactl',*args],text=True)
+def linked(name):
+    eq=state()['eq']
+    return (eq['online'] and eq['device']==name and
+            pactl('get-default-sink').strip()==name and
+            'som31.dsp:output_FL\n  |-> '+name+':playback_FL' in sp.check_output(['pw-link','-l'],text=True))
 def streams(): return json.loads(pactl('--format=json','list','sink-inputs'))
 def stream(name): return next((x for x in streams() if x['properties'].get('application.name')==name),{})
 def vol(name):
@@ -40,7 +45,10 @@ def play(name,count=2):
 try:
     s=state()
     print('Audio:',s['online'],'Volumes:',[c['volume'] for c in s['channels']],flush=True)
-    assert s['online'] and s['eq']['online']
+    assert s['online'] and s['eq']['online'],s['eq']['layout']
+    assert {d['name'] for d in s['devices'] if d['kind']=='sink'}=={'virtual','fone'}
+    assert 'som31.placa' not in pactl('list','short','cards')
+    assert linked('virtual') and s['eq']['layout']=='3.1'
     original=s['profile']['id']
     cmd('mix.duplicate',value='Bancada')
     assert state()['profile']['id']!=original
@@ -65,8 +73,6 @@ try:
     play('Nativo')
     until(lambda:vol('Nativo')==.43)
     print("Volume, mudo, transição, novos fluxos OK",flush=True)
-    cmd('eq.output',value=0)
-    until(lambda: state()['eq']['output']==0)
     p=play('Multicanal',6)
     until(lambda:multi()==1)
     pactl('set-sink-input-mute',str(stream('Multicanal')['index']),'1')
@@ -74,20 +80,68 @@ try:
     assert stream("Multicanal")['mute']
     p.terminate();p.wait()
     print("Detecção multicanal e mudo OK",flush=True)
-    for route in [1,2,3,0]:
-        cmd('eq.output',value=route)
-        until(lambda:state()['eq']['output']==route)
+    for name in ['fone','virtual']:
+        pactl('set-default-sink',name)
+        until(lambda: linked(name))
         until(lambda:vol('Nativo')==.43)
+        assert state()['eq']['output']==int(name=='fone')
+        assert {row.split()[1] for row in pactl('list','short','sinks').splitlines()}=={'fone','virtual'}
+        assert 'som31.eq:playback_FL' in sp.check_output(['pw-link','-l'],text=True)
+    print('Troca externa de saída e filtro interno sem placa virtual OK',flush=True)
     cmd('mix.knob',id=id,value=True,binding={'hz':125,'outputs':[0,1]})
     cmd('eq.gain',id=id,db=-4,manual=True)
     assert state()['eq']['gains'][str(id)]['db']==-4
     cmd('mix.order',id=id,value=state()['channels'][0]['id'])
     assert state()['channels'][0]['id']==id
     cmd('mix.remove',id=id)
+    for channel in state()['channels']:
+        if channel.get('master'):cmd('mix.master',id=channel['id'],value=False)
+    cmd('mix.add')
+    master=state()['channels'][-1]['id']
+    cmd('mix.master',id=master,value=True)
+    assert state()['channels'][-1]['master']
+    cmd('mix.volume',id=master,value=.36)
+    until(lambda: abs(state()['levels']['sink:virtual']['volume']-.36)<.001)
+    cmd('audio.control',action='dev:volume:sink:fone:',value=.62)
+    cmd('audio.control',action='dev:select:sink:fone:')
+    until(lambda: state()['levels']['sink:fone']['defaultDevice'] and
+          abs(state()['channels'][-1]['volume']-.62)<.001)
+    cmd('mix.mute',id=master)
+    until(lambda: state()['levels']['sink:fone']['muted'])
+    cmd('audio.control',action='dev:mute:sink:fone:')
+    until(lambda: not state()['channels'][-1]['muted'])
+    cmd('audio.control',action='dev:volume:sink:fone:front-left',value=.24)
+    until(lambda: abs(state()['levels']['sink:fone']['channels'][0]-.24)<.001)
+    cmd('audio.control',action='dev:mute:sink:fone:front-left')
+    until(lambda: state()['levels']['sink:fone']['channels'][0]==0)
+    cmd('audio.control',action='dev:mute:sink:fone:front-left')
+    until(lambda: abs(state()['levels']['sink:fone']['channels'][0]-.24)<.001)
+    assert abs(state()['levels']['sink:fone']['channels'][1]-.62)<.001
+    cmd('audio.control',action='dev:select:sink:virtual:')
+    until(lambda: abs(state()['channels'][-1]['volume']-.36)<.001)
+    cmd('mix.volume',id=master,value=s['levels']['sink:virtual']['volume'])
+    until(lambda: abs(state()['levels']['sink:virtual']['volume']-s['levels']['sink:virtual']['volume'])<.001)
+    cmd('mix.master',id=master,value=False)
+    cmd('mix.remove',id=master)
+    print('Master, saída padrão e edição dos canais de áudio OK',flush=True)
     cmd('mix.delete',profile=state()['profile']['id'])
     cmd('mix.switch',value=original)
     assert state()['profile']['channels']==s['profile']['channels']
     print('Perfis, ganho, ordem e restauração de mixagem OK',flush=True)
+    node=next(x['id'] for x in json.loads(sp.check_output(['pw-dump'])) if x.get('info',{}).get('props',{}).get('node.name')=='virtual' and x['type']=='PipeWire:Interface:Node')
+    sp.check_call(['pw-cli','destroy',str(node)])
+    until(lambda: linked('fone'))
+    assert 'sink:virtual' not in state()['levels']
+    print('Reconexão após remoção do destino OK',flush=True)
+    sp.check_call(['pw-cli','create-node','adapter','{ factory.name=support.null-audio-sink node.name=mono media.class=Audio/Sink audio.position=[ MONO ] object.linger=true }'])
+    until(lambda:'sink:mono' in state()['levels'])
+    pactl('set-default-sink','mono')
+    until(lambda:state()['eq']['device']=='mono' and not state()['eq']['online'])
+    assert pactl('get-default-sink').strip()=='mono'
+    assert 'som31.dsp' not in sp.check_output(['pw-link','-l'],text=True)
+    pactl('set-default-sink','fone')
+    until(lambda:linked('fone'))
+    print('Saída mono preservada sem forçar um mapa estéreo OK',flush=True)
 finally:
     for p in ps:
         if p.poll() is None:p.terminate();p.wait()

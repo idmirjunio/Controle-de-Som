@@ -148,11 +148,22 @@ KCM.AbstractKCM {
     }
     Component {
         id: equalizer
-        Equalizer { model: root.snapshot.eq || ({}); onSend: (op,args) => root.request("eq."+op,args) }
+        Equalizer {
+            model: root.snapshot.eq || ({})
+            devices: root.snapshot.devices || []
+            controls: !!root.snapshot.controls
+            onSend: (op,args) => root.request("eq."+op,args)
+            onSelectOutput: name => root.request("audio.control",{action:"dev:select:sink:"+encodeURIComponent(name)+":"})
+        }
     }
     Component {
         id: midi
-        Midi { shared: root.snapshot; model: root.snapshot.midi || ({}); onSend: (op,args) => root.request("midi."+op,args) }
+        Midi {
+            shared: root.snapshot
+            model: root.snapshot.midi || ({})
+            onSend: (op,args) => root.request("midi."+op,args)
+            onPlayerCommand: (op,args) => root.request("player."+op,args)
+        }
     }
     Component {
         id: wheels

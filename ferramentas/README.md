@@ -8,11 +8,11 @@ Esta pasta contém o motor de áudio do Som31 e os comandos de depuração e tes
 
 | Fonte | Arquivo gerado | Uso |
 |---|---|---|
-| `perfis.c` | `som31-perfis` | Mantém o dispositivo virtual e seleciona a rota de saída |
+| `filtro.c` | `som31-filtro` | Conecta o filtro interno à saída padrão escolhida no KDE |
 | `som31.c` | `som31.so` | Processamento LADSPA em 3.1 |
 | `estereo.c` | `som31st.so` | Processamento LADSPA das rotas estéreo |
 
-`rotas.h` e `tone.h` mantêm as definições em comum. Os filtros usam as páginas de memória preparadas pelo inicializador nativo e atualizadas pelo equalizador. A unidade [som31.service](../kcm/packaging/som31.service) mostra o caminho das bibliotecas e da página de controle.
+O cabeçalho `tone.h` contém as definições comuns aos dois filtros. Os filtros usam as páginas de memória preparadas pelo inicializador nativo e atualizadas pelo equalizador. A unidade [som31-controle.service](../kcm/packaging/som31-controle.service) mostra o caminho das bibliotecas e da página de controle.
 
 A compilação usa GCC, `libpipewire-0.3-dev`, `libspa-0.2-dev` e `ladspa-sdk`. O script aceita os cabeçalhos locais em `.sdk/` na raiz ou no caminho indicado por `SOM31_INCLUDE`. As dependências Qt do KCM ficam separadas, em `kcm/sdk/` ou nos pacotes do sistema.
 

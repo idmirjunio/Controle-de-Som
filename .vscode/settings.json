@@ -5,5 +5,9 @@
   "files.exclude": {
     "**/__pycache__": true, "**/*.pyc": true, "**/.sdk": true,
     "**/build": true, "**/build-debug": true, "**/kcm/sdk": true
-  }
+  },
+  "qt-qml.qmlls.useQmlImportPathEnvVar": true,
+  "qt-qml.qmlls.customExePath": "${workspaceFolder}/.sdk/qmlls-pt-BR/qmlls",
+  "qt-qml.qmlls.customDocsPath": "${workspaceFolder}/.sdk/qmlls-pt-BR",
+  "cmake.sourceDirectory": "/mnt/DADOS/VSCode/Controle-de-Som/kcm"
 }

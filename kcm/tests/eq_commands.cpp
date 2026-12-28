@@ -33,7 +33,10 @@ int main(int argc, char **argv)
         };
         auto state=[&]() {return QJsonValue(eq.state());};
         auto channel=[&](int index) {return state()["profile"]["channels"][index];};
-        CHECK(state()["online"]==true);
+        CHECK(state()["online"]==false);
+        eq.setDevice("teste","Teste","",{"front-left","front-right","front-center","lfe"});
+        CHECK(state()["layout"]=="3.1");
+        CHECK(!eq.command("output",{{"value",1}}).isEmpty());
         CHECK(state()["key"]=="musica");
         eq.setMultichannel(true);
         CHECK(mem[56]==1);
@@ -76,16 +79,16 @@ int main(int argc, char **argv)
         command("copy",{{"value",2}});
         CHECK(channel(2)["bands"].toArray().size()==9);
         CHECK(channel(2)["bands"][0]["freq"]==25);
-        command("clone");
-        command("mode",{{"value",1}});
+        CHECK(!eq.command("clone",{}).isEmpty());
+        CHECK(!eq.command("mode",{{"value",1}}).isEmpty());
         CHECK(channel(0)["cut"]==115);
         command("route",{{"action","silent:0"},{"value",127}});
         CHECK(channel(0)["mute"]==true);
         command("route",{{"action","level:0"},{"value",64}});
         CHECK(channel(0)["level"]==50);
-        command("route",{{"action","mode:0"},{"value",127}});
+        CHECK(!eq.command("route",{{"action","mode:0"},{"value",127}}).isEmpty());
         CHECK(state()["key"]=="musica");
-        CHECK(channel(0)["mute"]==false);
+        CHECK(channel(0)["mute"]==true);
         const Object fixed{{"id",6},{"knob_type","detented"},{"eq_binding",Object{{"hz",250},{"outputs",Array{1}}}}};
         const Object tone{{"id",4},{"knob_type","detented"},{"eq_binding",Object{{"scope","tone"},{"category",0},{"outputs",Array{0,1}},
                          {"auto",true},{"adaptive",true},{"freq",85},{"q",.7},{"profiles",Object{}}}}};
@@ -100,30 +103,28 @@ int main(int argc, char **argv)
         });
         command("gain",{{"id",4},{"db",6}});
         CHECK(id==4 && state()["gains"]["4"]["db"]==1);
-        command("mode",{{"value",1}});
-        CHECK(state()["gains"]["4"]["db"]==0);
-        command("mode",{{"value",0}});
         const auto exportFile=dir.filePath("teste.json");
         command("export",{{"path",exportFile}});
         command("restore");
         CHECK(channel(0)["cut"]==120 && state()["gains"]["6"]["db"]==0);
         command("import",{{"path",exportFile}});
         CHECK(channel(0)["cut"]==115 && state()["gains"]["6"]["db"]==-9);
-        mem[4095]=1;
+        eq.setDevice("fone","Fone","",{"front-left","front-right"});
         command("select",{{"value",0}});
         CHECK(state()["output"]==1 && state()["key"]=="verde" && channel(0)["bands"].toArray().size()==11);
-        CHECK(state()["gains"]["4"]["available"]==false);
+        CHECK(state()["gains"]["4"]["available"]==true);
         command("flip",{{"side",0},{"value",true}});
         command("band",{{"band",0},{"field","gain"},{"value",-7}});
-        command("copy",{{"output",3},{"value",1}});
-        mem[4095]=3;
+        command("copy",{{"value",1}});
+        eq.setDevice("outro","Outro","",{"aux0","aux1"});
         command("select",{{"value",1}});
-        CHECK(state()["key"]=="duplo" && channel(1)["bands"][0]["gain"]==-7);
+        CHECK(state()["key"]=="verde" && channel(1)["bands"][0]["gain"]==-7);
         command("save");
     }
     {
         Equalizer next;
         next.start();
+        next.setDevice("fone","Fone","",{"front-left","front-right"});
         CHECK(next.state().value("profile")["channels"][1]["bands"][0]["gain"]==-7);
     }
     qInfo("Profiles, validation, routes, bindings, solo cleanup, import, export and restart OK.");

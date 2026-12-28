@@ -19,14 +19,10 @@ Item {
     readonly property var playlists: settings.playlists || ({})
     readonly property var entries: Object.keys(playlists)
     readonly property var groups: [
-        [["toggle","Reproduzir / pausar"],["previous","Faixa anterior"],["next","Próxima faixa"],
-         ["back","Voltar"],["forward","Avançar"],["shuffle","Embaralhar fila"],["repeat","Alternar repetição"]],
-        [["play","Reproduzir"],["pause","Pausar"],["restart","Reiniciar faixa"],
-         ["back5","Voltar 5 s"],["forward5","Avançar 5 s"],["back10","Voltar 10 s"],
-         ["forward10","Avançar 10 s"],["back30","Voltar 30 s"],["forward30","Avançar 30 s"]],
-        [["all","Repetir fila"],["one","Repetir faixa"],["none","Desativar repetição"]],
-        [["mute","Ativar / desativar som"],["down","Diminuir volume interno"],
-         ["up","Aumentar volume interno"],["raise","Mostrar janela"],["fullscreen","Alternar tela cheia"]]
+        ["toggle","previous","next","back","forward","shuffle","repeat"],
+        ["play","pause","restart","back5","forward5","back10","forward10","back30","forward30"],
+        ["all","one","none"],
+        ["mute","down","up","raise","fullscreen"]
     ]
 
     function timeLabel(value) {
@@ -34,19 +30,6 @@ Item {
         const mm = Math.floor(n / 60)
         return (mm >= 60 ? Math.floor(mm / 60) + ":" + ("0" + mm%60).slice(-2) : mm)
             + ":" + ("0" + (n%60)).slice(-2)
-    }
-
-    function ledLabels(action) {
-        if (action.startsWith("yt:playlist:")) return ["Playlist em uso","Outra playlist"]
-        switch (action.slice(3)) {
-        case "toggle": case "play": case "pause": return ["Reproduzindo","Pausado"]
-        case "repeat": return ["Repetir fila","Repetir faixa","Sem repetição"]
-        case "one": case "all": case "none": case "shuffle": return ["Ativado","Desativado"]
-        case "mute": return ["Sem som","Com som"]
-        case "fullscreen": return ["Tela cheia","Janela"]
-        case "like": case "dislike": return ["Marcado","Desmarcado"]
-        default: return ["Ao executar","Em repouso"]
-        }
     }
 
     component ActionRow : RowLayout {
@@ -244,9 +227,8 @@ Item {
                         model: root.groups[group.currentIndex] || []
                         delegate: ActionRow {
                             required property var modelData
-                            action: "yt:"+modelData[0]
-                            title: modelData[1]+(["back","forward"].includes(modelData[0]) ?
-                                " "+(root.settings.seconds || 10)+" s" : "")
+                            action: "yt:"+modelData
+                            title: root.player.labels?.[modelData] || modelData
                         }
                     }
                 }
@@ -386,88 +368,9 @@ Item {
         onAccepted: root.send("playlist",{action:action, name:listName.text, id:url.text, shuffle:shuffled.checked})
     }
 
-    Prompt {
+    MidiLightDialog {
         id: light
-        property string action
-        property string port
-        property var labels: []
-        title: "Luz MIDI"
-        function edit(key, text) {
-            action = key
-            port = root.uid
-            const props = root.controller.leds?.[key] || {}
-            const addr = props.key || root.ports.keys?.[key] || [0,"note",0]
-            title = "Luz MIDI · " + text
-            custom.checked = !!props.key
-            kind.currentIndex = addr[1]==="note" ? 0 : 1
-            number.value = addr[2]
-            channel.value = addr[0]+1
-            labels = root.ledLabels(key)
-            for (let i=0; i<labels.length; ++i) {
-                const row = rules.itemAt(i)
-                const state = props.states?.[i] || [(key==="yt:pause" ? i===1 : i<labels.length-1) ? 1 : 0,2]
-                row.mode = state[0]
-                row.freq = Math.round(state[1]*10)
-            }
-            open()
-        }
-        contentItem: ColumnLayout {
-            spacing: Kirigami.Units.largeSpacing
-            Controls.CheckBox { id: custom; text: "Usar endereço MIDI personalizado" }
-            RowLayout {
-                enabled: custom.checked
-                Layout.fillWidth: true
-                Controls.ComboBox { id: kind; model: ["Nota", "CC"] }
-                Controls.SpinBox { id: number; from: 0; to: 127; Accessible.name: "Número MIDI" }
-                Item { Layout.fillWidth: true }
-                Controls.Label { text: "Canal" }
-                Controls.SpinBox { id: channel; from: 1; to: 16; Accessible.name: "Canal MIDI" }
-            }
-            Controls.Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                opacity: .77
-                text: "Por padrão, a luz usa a nota associada. Para uma luz por CC, informe o endereço."
-            }
-            Kirigami.Separator { Layout.fillWidth: true }
-            Repeater {
-                id: rules
-                model: 3
-                delegate: RowLayout {
-                    id: ledRow
-                    required property int index
-                    property alias mode: modeSelect.currentIndex
-                    property alias freq: hz.value
-                    Layout.fillWidth: true
-                    visible: index < light.labels.length
-                    Controls.Label {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: light.labels[ledRow.index] || ""
-                    }
-                    Controls.ComboBox { id: modeSelect; model: ["Desligada","Ligada","Piscar"] }
-                    Controls.SpinBox {
-                        id: hz
-                        from: 2; to: 80
-                        enabled: modeSelect.currentIndex === 2
-                        textFromValue: (v,loc) => Number(v/10).toLocaleString(loc,'f',1)+" Hz"
-                        Accessible.name: "Frequência da luz"
-                    }
-                }
-            }
-            Controls.Label { text: "1 Hz equivale a uma piscada por segundo."; opacity: .77 }
-        }
-        standardButtons: Controls.Dialog.Save | Controls.Dialog.Cancel
-        onAccepted: {
-            let states = []
-            for (let i=0; i<labels.length; ++i) {
-                const row = rules.itemAt(i)
-                // qmllint disable missing-property
-                states.push([row.mode,row.freq/10])
-                // qmllint enable missing-property
-            }
-            root.send("led",{uid:port,action:action, states:states,
-                key:custom.checked ? [channel.value-1,kind.currentIndex===0?"note":"cc",number.value] : null})
-        }
+        shared: root.shared
+        onSave: args => root.send("led",args)
     }
 }

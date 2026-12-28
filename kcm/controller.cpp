@@ -5,7 +5,9 @@
 #include "midi.h"
 #include "player.h"
 #include <QCoreApplication>
-#include <QDBusInterface>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -54,6 +56,7 @@ static QString label(const J &c,int hw){
         if(b["scope"]=="tone")return QStringList{"Graves","Médios","Agudos"}.value(b["category"].toInt());
         return QString::number(b["hz"].toDouble())+" Hz";
     }
+    if(c["mode"]=="master")return "Master";
     QStringList apps;
     for(auto a:c["app_names"].toArray())apps<< (a=="Other Apps"?QString("Outros aplicativos"):a.toString());
     if(!apps.isEmpty())return apps.join(" + ");
@@ -88,8 +91,21 @@ struct Session:QObject {
         QString mode=cfg["hardware"]["input_mode"].toString();
         return i>=0&&i<channels().size()&&(i<hw()?mode!="midi_only":mode!="usb");
     }
+    int masterChannel()const{
+        const auto list=channels();
+        for(int i=0;i<list.size();++i)
+            if(list.at(i)["mode"]=="master" && list.at(i)["knob_type"]!="detented" && visible(i))return i;
+        return -1;
+    }
+    int volumeTarget(int i,int master)const{
+        const auto channel=at(i);
+        if(master>=0 && channel["mode"]=="hardware" && channel["hardware_id"]==audio.defaultOutput())
+            return master;
+        return i;
+    }
     A view()const{
         A list;
+        const int master=masterChannel();
         double f=profile["crossfader_position"].toDouble(.5);
         bool cross=profile["crossfader_enabled"].toBool();
         for(auto v:profile["channel_order"].toArray()){
@@ -100,6 +116,16 @@ struct Session:QObject {
             c["factor"]=!cross?1.:side=="a"?qMin(1.,2.*(1.-f)):side=="b"?qMin(1.,2.*f):1.;
             c["adopt"]=!(cross&&side!="none")&&!loginOverride.contains(i);
             c["usbCross"]=profile["crossfader_usb_channel_index"].toInt(-1)==i;
+            if(i==master){
+                c["mode"]="hardware";
+                c["master"]=true;
+                c["hardware_id"]=audio.defaultOutput();
+            }else if(volumeTarget(i,master)!=i){
+                // Only the master writes to the default output when both faders address it.
+                c["volume"]=at(master)["volume"];
+                c["muted"]=muted.contains(master);
+                c["mirrorsMaster"]=true;
+            }
             list.append(c);
         }
         return list;
@@ -110,6 +136,18 @@ struct Session:QObject {
         int n=0;
         for(int i=0;i<a.size();i++){
             auto c=a.at(i).toObject();c["index"]=i;
+            if(c["mode"]=="hardware" && c["hardware_id"]=="sink:som31.caixas"){
+                // Existing mixer bindings follow the system output after the virtual card is retired.
+                c["hardware_id"]=V();
+                c["label"]="";
+                c["mode"]="master";
+                c["cross_side"]="none";
+            }
+            if(c["app_names"].toArray()==A{"System Master"}){
+                c["app_names"]=A{};
+                c["mode"]="master";
+                c["cross_side"]="none";
+            }
             if(!c["is_midi"].toBool())n++;
             a[i]=c;
         }
@@ -127,10 +165,14 @@ struct Session:QObject {
     void note(QString msg){
         if(msg.isEmpty())return;
         broadcast({{"notice",msg}});
-        if(!foreground && !test && msg.contains("YouTube Music")){
-            QDBusInterface n("org.freedesktop.Notifications","/org/freedesktop/Notifications","org.freedesktop.Notifications");
-            n.asyncCall("Notify","Controle de Som",uint(0),"audio-card","Controle de Som",msg.toHtmlEscaped(),QStringList{},QVariantMap{},3200);
-        }
+    }
+    void notifyPlayer(const QString &title){
+        if(test)return;
+        auto message=QDBusMessage::createMethodCall("org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications","org.freedesktop.Notifications","Notify");
+        message << "Controle de Som" << uint(0) << "audio-card" << "YouTube Music"
+                << title.toHtmlEscaped() << QStringList{} << QVariantMap{} << 2200;
+        QDBusConnection::sessionBus().asyncCall(message);
     }
     void update(){if(!clients.isEmpty()&&!notify.isActive())notify.start(30);}
     void mark(){
@@ -185,11 +227,14 @@ struct Session:QObject {
             if(profile["crossfader_enabled"].toBool()){profile["crossfader_position"]=v;changedLevels();}
             return;
         }
-        if(fromUi){muted.remove(i);if(i<hw())midi.takeover(i,v);}
-        c["volume"]=v;put(i,c);changedLevels();
+        if(fromUi && i<hw())midi.takeover(i,v);
+        i=volumeTarget(i,masterChannel());
+        if(fromUi)muted.remove(i);
+        c=at(i);c["volume"]=v;put(i,c);changedLevels();
     }
     void toggle(int i){
         if(!visible(i)||at(i)["knob_type"]=="detented")return;
+        i=volumeTarget(i,masterChannel());
         if(!muted.remove(i))muted.insert(i);changedLevels();
     }
     void switchTo(QString target){
@@ -228,7 +273,11 @@ struct Session:QObject {
                 c[field]=map;
             }
             if(to.isEmpty()&&drop<0){
-                auto g=c["bindings"].toObject();g.remove("mix:"+from);c["bindings"]=g;
+                for (const auto &field : {"bindings","leds"}) {
+                    auto bindings=c[field].toObject();
+                    bindings.remove("mix:"+from);
+                    c[field]=bindings;
+                }
             }
             all[uid]=c;
         }
@@ -254,8 +303,9 @@ struct Session:QObject {
     }
     void action(QString a,int value){
         if(a.startsWith("mix:"))switchTo(a.mid(4));
-        else if(a.startsWith("yt:"))player.execute(a);
-        else if(a.startsWith("dev:"))audio.control(a,value);
+        else if(a.startsWith("yt:"))player.executeMidi(a);
+        else if(a.startsWith("dev:"))audio.control(a,value/127.);
+        else if(a=="out:next")audio.control(a,0);
         else if(a=="cross"){profile["crossfader_position"]=qBound(0.,value/127.,1.);changedLevels();}
         else note(eq.command("route",{{"action",a},{"value",value}}));
     }
@@ -319,9 +369,22 @@ struct Session:QObject {
                     if(b["scope"]=="tone"){
                         if(b["category"].toInt(-1)<0||b["category"].toInt()>2||b["freq"].toDouble()<20||b["freq"].toDouble()>20000||b["q"].toDouble()<.1||b["q"].toDouble()>16)return "Faixa de frequência inválida.";
                     }else if(b["hz"].toDouble()<20||b["hz"].toDouble()>20000)return "Frequência inválida.";
+                    if(ch["mode"]=="master")ch["mode"]="app";
                     ch["eq_binding"]=b;if(profile["crossfader_usb_channel_index"]==i)profile["crossfader_usb_channel_index"]=V();
                 }
                 ch["knob_type"]=v.toBool()?"detented":"standard";
+            }else if(op=="master" && v.isBool()){
+                if(ch["knob_type"]=="detented" || profile["crossfader_usb_channel_index"]==i)
+                    return "Selecione um canal de volume.";
+                const int master=masterChannel();
+                if(v.toBool() && master>=0 && master!=i)
+                    return "Outro canal já controla o Master.";
+                ch["mode"]=v.toBool()?"master":"app";
+                ch["hardware_id"]=V();
+                ch["app_names"]=A{};
+                ch["routing_paused_apps"]=A{};
+                ch["cross_side"]="none";
+                ch["label"]="";
             }else if(op=="device"){
                 bool clear=ch["hardware_id"]==name||name.isEmpty();
                 ch["hardware_id"]=clear?V():V(name);ch["mode"]=clear?"app":"hardware";
@@ -340,7 +403,7 @@ struct Session:QObject {
                                 app.removeAt(app.toVariantList().indexOf(name));other["app_names"]=app;put(j,other);
                             }
                         }
-                        if(name=="Other Apps"||names.contains("Other Apps")||ch["mode"]=="hardware"){names=A{};ch["label"]="";}
+                        if(name=="Other Apps"||names.contains("Other Apps")||ch["mode"]=="hardware"||ch["mode"]=="master"){names=A{};ch["label"]="";}
                         ch["mode"]="app";ch["hardware_id"]=V();
                     }names.append(name);
                 }
@@ -348,14 +411,14 @@ struct Session:QObject {
             }else return "Operação desconhecida.";
             if(op!="remove")put(i,ch);
         }
-        configure(op=="device",op=="remove"||op=="add");mark();return {};
+        configure(op=="device"||op=="master"||op=="knob"||op=="remove",op=="remove"||op=="add");mark();return {};
     }
     J state()const{
         A list;
         for(auto it=profiles.cbegin();it!=profiles.cend();++it)
             list.append(J{{"id",it.key()},{"name",it.value()["name"]}});
         return {{"config",cfg},{"opts",opts},{"profile",profile},{"profiles",list},{"channels",view()},
-                {"apps",A::fromStringList(audio.apps())},{"devices",audio.devices()},{"online",audio.online},
+                {"apps",A::fromStringList(audio.apps())},{"devices",audio.devices()},{"levels",audio.levels()},{"online",audio.online},
                 {"eq",eq.state()},{"midi",midi.state()},{"player",player.state()},{"controls",controls}};
     }
     void publish(){
@@ -391,6 +454,14 @@ struct Session:QObject {
         auto part=op.section('.',1);
         if(op.startsWith("eq."))return eq.command(part,args);
         if(!controls)return "Ative o controle da sessão.";
+        if(op=="audio.control"){
+            const auto action=args["action"].toString();
+            const double volume=args["value"].toDouble(0);
+            if(!action.startsWith("dev:") || volume<0 || volume>1 ||
+               (action.startsWith("dev:volume:") && !args["value"].isDouble()))return "Ajuste de áudio inválido.";
+            audio.control(action,volume);
+            return {};
+        }
         if(op.startsWith("mix."))return mix(part,args);
         if(op.startsWith("midi."))return midi.command(part,args);
         if(op.startsWith("player."))return player.command(part,args);
@@ -402,7 +473,7 @@ struct Session:QObject {
             for(const V c:view())names.append(c["title"]);
             J yt;for(auto k:{"api","basic","pairing","status","playing"})yt[k]=p[k];
             int count=0;for(auto key:opts["bindings"].toObject().keys())if(key.startsWith("yt:"))count++;
-            return encode({{"audio",audio.online},{"midi",m["connected"]},{"usb",m["serial"]},{"perfil",e["output"]},
+            return encode({{"audio",audio.online},{"midi",m["connected"]},{"usb",m["serial"]},{"perfil",e["output"]},{"saida",e["device"]},
                            {"mixagem",profile["name"]},{"visivel",foreground},{"aba",page},{"canais",names},{"bandeja",false},
                            {"filtro",e["online"]},{"pid",qint64(getpid())},{"youtube",yt},{"controladoras",int(m["ports"].toArray().size())},
                            {"wheels",p["scratch"]},{"botoes_youtube",count},{"nativo",true},{"controles",controls}});
@@ -410,7 +481,7 @@ struct Session:QObject {
         if(cmd=="sair"){if(test)QTimer::singleShot(30,qApp,&QCoreApplication::quit);else command("pause",{});}
         else if(cmd=="ocultar")broadcast({{"hide",true}});
         else if(cmd=="mixagem"||cmd.startsWith("mixagem "))switchTo(cmd.mid(8));
-        else if(cmd=="yt-conectar"){player.execute("yt:connect");launch("youtube");}
+        else if(cmd=="yt-conectar"){player.command("connect",{});launch("youtube");}
         else if(pages.contains(cmd)||cmd=="mostrar"||cmd=="knobs")launch(cmd=="mostrar"?pages.value(page):cmd);
         else if(cmd.startsWith("mudo ")||cmd.startsWith("volume ")){
             auto parts=cmd.simplified().split(' ');int idx=parts.value(1).toInt()-1;
@@ -467,10 +538,15 @@ struct Session:QObject {
         connect(&notify,&QTimer::timeout,this,&Session::publish);
         connect(&audio,&Audio::notice,this,&Session::note);
         connect(&audio,&Audio::updated,this,&Session::update);
+        connect(&audio,&Audio::outputChanged,&eq,&Equalizer::setDevice);
+        connect(&audio,&Audio::outputChanged,this,[this]{
+            if(controls)audio.configure(view(),false,true);
+        });
         connect(&audio,&Audio::multi,&eq,&Equalizer::setMultichannel);
         connect(&audio,&Audio::live,this,&Session::live);
         connect(&eq,&Equalizer::notice,this,&Session::note);
         connect(&eq,&Equalizer::changed,this,&Session::update);
+        connect(&audio,&Audio::outputChanged,&midi,&Midi::setOutput);
         connect(&eq,&Equalizer::bindingChanged,this,[this](int id,J binding){
             if(!visible(id))return;
             auto c=at(id);c["eq_binding"]=binding;put(id,c);midi.sync(cfg,opts,profile);mark();
@@ -492,6 +568,7 @@ struct Session:QObject {
         });
         connect(&player,&Player::edited,this,[this](J o){opts=o;midi.sync(cfg,opts,profile);mark();});
         connect(&player,&Player::notice,this,&Session::note);
+        connect(&player,&Player::midiCompleted,this,&Session::notifyPlayer);
         connect(&player,&Player::changed,this,[this]{midi.lights(player.state());update();});
         eq.start();
         bool first=!QFile::exists(run+"/mixagem-iniciada");

@@ -4,7 +4,7 @@ Use um knob **Detented** para ajustar o ganho de uma faixa no Mixer. A posição
 
 ## Configurar um canal
 
-1. Abra **Controle de Som 3.1** nas Configurações do Sistema. Em **Equalizador** (Ctrl+2), escolha a saída e, se estiver em 3.1, o modo **Música** ou **Cinema**.
+1. Abra **Controle de Som 3.1** nas Configurações do Sistema. Em **Equalizador** (Ctrl+2), escolha a saída de áudio.
 2. Em **Mixer** (Ctrl+1), selecione a mixagem. Use um canal existente ou clique em **+ Canal** para adicionar um canal MIDI.
 3. Abra **⋮ → Tipo de knob…** e escolha **Detented · Com trava central**. Para editar um canal já configurado, clique em **Detented** na base do canal.
 4. Em **Faixa**, escolha **Graves**, **Médios** ou **Agudos**. Em **Comportamento**, escolha **Fixo** ou **Adaptativo**. Selecione os destinos em **Canais do equalizador** e clique em **Salvar**.
@@ -33,11 +33,11 @@ O mínimo é −12 dB. Cada caixa aceita até seis controles de faixa. Quando do
 
 ## Perfis e destinos
 
-Cada knob guarda ganho, comportamento, frequência e Q em cinco perfis. São os dois modos 3.1, **Música** e **Cinema**, e as três saídas estéreo, **verde**, **rosa** e **rosa + verde**. A faixa e as caixas selecionadas são comuns aos cinco perfis da mixagem. Ao trocar de mixagem, os ajustes anteriores ficam guardados.
+Cada knob guarda ganho, comportamento, frequência e Q por formato de saída. O equalizador escolhe **3.1** ou **estéreo** conforme os canais da saída padrão do KDE. A faixa e as caixas selecionadas são comuns aos dois formatos. Ao trocar de mixagem, os ajustes anteriores ficam guardados.
 
-**Esquerda**, **Direita**, **Central** e **Subwoofer** identificam as caixas físicas. Se um destino estiver ausente da saída atual, o vínculo volta a atuar quando a caixa estiver disponível. Se todos os destinos estiverem ausentes, o Mixer exibe **Fora do perfil**. Na saída **rosa + verde**, o KDE apresenta dois canais estéreo e o motor aplica os ajustes de cada caixa separadamente.
+**Esquerda**, **Direita**, **Central** e **Subwoofer** identificam as caixas físicas. Se um destino estiver ausente da saída atual, o vínculo volta a atuar quando a caixa estiver disponível. Se todos os destinos estiverem ausentes, o Mixer exibe **Fora do perfil**.
 
-Para conferir o cabeamento, use **Equalizador → Ajustes EQ → Ligação das caixas 3.1…**. Pause a reprodução antes de mudar a ligação. Ela vale para Música e Cinema. Para salvar uma cópia dos perfis do equalizador, escolha **Ajustes EQ → Exportar todos os perfis…**.
+Para conferir o cabeamento, use **Equalizador → Ajustes EQ → Ligação das caixas 3.1…**. Pause a reprodução antes de mudar a ligação. Para salvar uma cópia dos perfis do equalizador, escolha **Ajustes EQ → Exportar todos os perfis…**.
 
 ## Calibração e proteção
 

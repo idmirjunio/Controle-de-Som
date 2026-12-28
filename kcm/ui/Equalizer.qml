@@ -20,11 +20,13 @@ Item {
     readonly property var channel: channels[selected] || ({})
     readonly property var bands: channel.bands || []
     readonly property var names: ["Esquerda", "Direita", "Central", "Subwoofer"]
-    readonly property var outputs: ["3.1 · Música e Cinema", "Estéreo · verde traseiro", "Estéreo · rosa traseiro", "Estéreo · rosa + verde"]
-    readonly property var descriptions: ["", "Somente a saída verde traseira.", "Somente a saída rosa traseira.", "O mesmo estéreo é reproduzido nas duas portas."]
+    property var devices: []
+    property bool controls: false
+    signal selectOutput(string name)
+    readonly property var outputs: devices.filter(d => d.kind === "sink")
     readonly property int gap: Kirigami.Units.smallSpacing
     readonly property int space: Kirigami.Units.largeSpacing
-    readonly property bool changing: eq.pending >= 0 || !!eq.busy
+    readonly property bool changing: !eq.online || !!eq.busy
     readonly property color accent: Kirigami.Theme.highlightColor
     readonly property color ink: Kirigami.Theme.textColor
     property bool advanced: false
@@ -114,26 +116,22 @@ Item {
             visible: root.ready
             RowLayout {
                 Layout.fillWidth: true
+
+                C.Label {
+                    text: "Saída do KDE"
+                    font.bold: true
+                }
                 C.ComboBox {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 130
-                    Layout.maximumWidth: 300
+                    Layout.minimumWidth: 100
                     model: root.outputs
-                    currentIndex: root.route
-                    enabled: !root.changing
-                    Accessible.name: "Perfil da caixa de som"
-                    onActivated: index => root.send("output", {value:index})
+                    textRole: "title"
+                    currentIndex: root.outputs.findIndex(d => d.name === root.eq.device)
+                    displayText: root.eq.deviceTitle || "Nenhuma saída selecionada"
+                    enabled: root.controls && !root.eq.busy && count > 1
+                    Accessible.name: "Saída padrão do KDE"
+                    onActivated: index => root.selectOutput(root.outputs[index].name)
                 }
-                C.ComboBox {
-                    Layout.preferredWidth: 120
-                    visible: !root.route
-                    enabled: !root.changing
-                    model: ["Música","Cinema"]
-                    currentIndex: root.eq.mode || 0
-                    Accessible.name: "Modo 3.1"
-                    onActivated: index => root.send("mode", {value:index})
-                }
-                Item { Layout.fillWidth: true }
                 C.ToolButton {
                     id: options
                     icon.name: "application-menu"
@@ -145,12 +143,6 @@ Item {
                         id: settingsMenu
                         C.MenuItem {text: "Salvar agora"; icon.name: "document-save"; onTriggered: root.send("save", {})}
                         C.MenuItem {
-                            text: "Copiar para o outro modo…"
-                            enabled: !root.route
-                            onTriggered: root.ask("Copiar modo 3.1", "Substituir os ajustes de " +
-                                (root.eq.mode ? "Música" : "Cinema") + " pelos do modo atual?", "clone", {})
-                        }
-                        C.MenuItem {
                             text: "Restaurar perfil atual…"
                             icon.name: "edit-undo"
                             onTriggered: root.ask("Restaurar ajustes", "Restaurar os canais deste perfil? A ordem dos cabos será mantida.", "restore", {})
@@ -159,16 +151,6 @@ Item {
                         C.MenuItem {text: "Exportar todos os perfis…"; icon.name: "document-export"; onTriggered: exportDialog.open()}
                         C.MenuItem {text: "Importar perfis…"; icon.name: "document-import"; onTriggered: importDialog.open()}
                         C.MenuSeparator {}
-                        C.MenuItem {
-                            text: "Ligação das caixas 3.1…"
-                            enabled: !root.route
-                            onTriggered: {
-                                ports.currentIndex = root.eq.inverted ? 1 : 0
-                                reverse.checked = root.eq.reverse
-                                swap.checked = root.eq.swap
-                                wiring.open()
-                            }
-                        }
                         C.MenuItem { text: "Sobre o chiado…"; icon.name: "help-about"; onTriggered: noise.open() }
                     }
                 }
@@ -177,7 +159,12 @@ Item {
                 Layout.fillWidth: true
                 visible: !root.eq.online || root.eq.valid === false || root.eq.clipping === true
                 type: Kirigami.MessageType.Warning
-                text: root.eq.valid === false ? root.eq.status : (!root.eq.online ? "Filtro indisponível. Aguardando a saída Caixa de som…" : "Pico alto. O limitador foi acionado.")
+                text: root.eq.valid === false ? root.eq.status
+                    : !root.eq.device ? "Aguardando a saída padrão do KDE…"
+                    : !root.eq.layout ? "Esta saída usa um mapa de canais sem suporte ao equalizador. O mixer continua disponível."
+                    : root.eq.pending >= 0 ? "Conectando o equalizador…"
+                    : !root.eq.online ? "Filtro indisponível. A saída continua sob controle do KDE."
+                    : "Pico alto. O limitador foi acionado."
             }
             GridLayout {
                 Layout.fillWidth: true
@@ -194,13 +181,13 @@ Item {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         checked: root.selected === index
-                        text: root.names[index] + (ch.mute ? " · mudo" : "")
+                        Accessible.name: root.names[index] + (ch.mute ? " · mudo" : "")
                         onClicked: root.send("select", {value:index})
                         contentItem: ColumnLayout {
                             spacing: root.gap
                             C.Label {
                                 Layout.fillWidth: true
-                                text: speaker.text
+                                text: root.names[index] + (speaker.ch.mute ? " · mudo" : "")
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
                                 font.bold: speaker.checked
@@ -228,9 +215,8 @@ Item {
             Hint {
                 Layout.fillWidth: true
                 text: root.eq.solo >= 0 ? "Ouvindo apenas " + root.names[root.eq.solo].toLowerCase() + ". Desmarque “Ouvir só esta” para ouvir todas."
-                    : root.route ? root.descriptions[root.route]
-                    : root.eq.mode ? "Cinema · Reforça a central no estéreo e preserva o centro original no 5.1."
-                                   : "Música · A central permanece em silêncio nas faixas estéreo."
+                    : root.route ? "Estéreo · esquerda e direita"
+                    : "O canal central reproduz o áudio central da fonte."
             }
 
             C.Frame {
@@ -508,15 +494,11 @@ Item {
                             checked: !!root.profile.tie
                             onClicked: root.send("tie",{value:checked})
                         }
-                        Repeater {
-                            model: 2
-                            delegate: C.CheckBox {
-                                required property int index
-                                visible: root.route===index+1 || root.route===3
-                                text: (index===0 ? "Verde" : "Rosa") + " · trocar E/D"
-                                checked: root.profile.flip?.[index] === true
-                                onClicked: root.send("flip",{side:index,value:checked})
-                            }
+                        C.CheckBox {
+                            visible: root.route !== 0
+                            text: "Trocar E/D"
+                            checked: root.profile.flip?.[0] === true
+                            onClicked: root.send("flip",{side:0,value:checked})
                         }
                         RowLayout {
                             C.Label { text: "Atraso (ms)" }
@@ -565,21 +547,6 @@ Item {
         onAccepted: root.send(op,args)
     }
     Modal {
-        id: wiring
-        title: "Ligação das caixas 3.1"
-        contentItem: ColumnLayout {
-            C.Label { text: "Pause a reprodução antes de alterar. A ligação vale para Música e Cinema."; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            C.ComboBox {
-                id: ports
-                Layout.fillWidth: true
-                model: ["Verde nas frontais, rosa no centro e sub", "Rosa nas frontais, verde no centro e sub"]
-            }
-            C.CheckBox {id: reverse; text: "Trocar esquerda e direita das frontais"}
-            C.CheckBox {id: swap; text: "Primeiro lado no sub, segundo na central"}
-        }
-        onAccepted: root.send("wiring",{inverted:ports.currentIndex===1,reverse:reverse.checked,swap:swap.checked})
-    }
-    Modal {
         id: noise
         title: "Chiado em repouso"
         standardButtons: C.Dialog.Close
@@ -596,10 +563,9 @@ Item {
         title: "Copiar equalização"
         readonly property var choices: {
             let list=[]
-            for (let r=root.route ? 1 : 0; r <= (root.route ? 3 : 0); ++r)
-                for (let i=0; i<root.channels.length; ++i)
-                    if (r!==root.route || i!==root.selected)
-                        list.push({label:root.names[i]+" · "+root.outputs[r],output:r,value:i})
+            for (let i=0; i<root.channels.length; ++i)
+                if (i!==root.selected)
+                    list.push({label:root.names[i],output:root.route,value:i})
             return list
         }
         contentItem: ColumnLayout {

@@ -44,6 +44,7 @@ Item {
         }
         Controls.SpinBox {
             Layout.preferredWidth: 126
+            editable: true
             from: row.low
             to: row.high
             stepSize: row.step
@@ -195,7 +196,7 @@ Item {
                         Layout.fillWidth: true
                         Numeric { title: "Sensibilidade"; field: "sensitivity"; low: 1; high: 40; scale: 10; unit: " ×" }
                         Numeric { title: "Aceleração"; field: "acceleration"; low: 0; high: 200; step: 5; scale: 100 }
-                        Numeric { title: "Pitch máximo"; field: "bend"; low: 1; high: 35; unit: " %" }
+                        Numeric { title: "Pitch máximo"; field: "bend"; low: 1; high: 200; unit: " %" }
                         Numeric { title: "Estabilizar toque"; field: "debounce"; low: 0; high: 80; unit: " ms" }
                         Numeric { title: "Ignorar passos até"; field: "noise"; low: 0; high: 6 }
                         RowLayout {

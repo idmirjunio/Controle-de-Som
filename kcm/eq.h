@@ -5,7 +5,7 @@
 #include <QJsonObject>
 #include <memory>
 
-// Sole writer of the DSP configuration. The filters and the PipeWire card
+// Sole writer of the DSP configuration. The internal filters
 // update their own fields in the same pages (see som31.c and estereo.c).
 class Equalizer final : public QObject {
     Q_OBJECT
@@ -18,6 +18,7 @@ public:
     QString command(QString op, QJsonObject args = {});
     void setBindings(QJsonArray channels);
     void setMultichannel(bool active);
+    void setDevice(QString name, QString title, QString serial, QStringList channels);
 
 Q_SIGNALS:
     void changed();
