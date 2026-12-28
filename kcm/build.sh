@@ -22,6 +22,7 @@ case ${1:-build} in
         python3 -B tests/eq_abi.py build/bin/som31-init
         bash tests/midi_test.sh
         bash tests/login.sh
+        bash tests/service.sh
         bash tests/bench.sh full
         ;;
     install)

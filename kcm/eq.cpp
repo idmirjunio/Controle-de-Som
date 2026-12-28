@@ -587,7 +587,9 @@ struct Equalizer::Impl {
     int output=0, selected=0, solo=-1;
     QString device, title, serial, layout;
     QProcess filter;
-    QTimer deadline;
+    QTimer deadline, retry;
+    int failures=0;
+    qint64 linkedSince=0;
     bool linked=false;
     QMap<int,Object> bindings;
     QList<int> order;
@@ -613,22 +615,29 @@ struct Equalizer::Impl {
     {
         clock.start();
         filter.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        retry.setSingleShot(true);
+        QObject::connect(&retry,&QTimer::timeout,&owner,[this]{startFilter();});
         deadline.setSingleShot(true);
         QObject::connect(&deadline,&QTimer::timeout,&owner,[this]{
             filter.kill();
-            Q_EMIT owner.notice("Não foi possível vincular o filtro à saída selecionada.");
         });
         QObject::connect(&filter,&QProcess::readyReadStandardOutput,&owner,[this]{
             if (filter.canReadLine() && filter.readLine().trimmed()=="ready") {
                 deadline.stop();
                 linked=true;
+                linkedSince=clock.elapsed();
                 Q_EMIT owner.changed();
             }
         });
         QObject::connect(&filter,&QProcess::finished,&owner,[this]{
             deadline.stop();
+            if (linked && clock.elapsed()-linkedSince>10000) failures=0;
             linked=false;
             stopTest(false);
+            // A saída pode aparecer antes de o WirePlumber conseguir ligá-la.
+            // Se a falha persistir, mantenha o áudio direto.
+            if (failures<3) retry.start(500 << failures++);
+            else Q_EMIT owner.notice("Não foi possível vincular o filtro à saída selecionada.");
             Q_EMIT owner.changed();
         });
         QObject::connect(&filter,&QProcess::errorOccurred,&owner,[this](QProcess::ProcessError error){
@@ -667,6 +676,8 @@ struct Equalizer::Impl {
         // An intentional stop (including destruction) must not publish state
         // via finished() while the session tears down its timers and clients.
         const QSignalBlocker block(filter);
+        retry.stop();
+        failures=0;
         deadline.stop();
         if (filter.state()!=QProcess::NotRunning) {
             filter.terminate();
@@ -695,6 +706,10 @@ struct Equalizer::Impl {
         flash=0;
         snapshot={};
         publish();
+        startFilter();
+    }
+    void startFilter()
+    {
         if (pages[output].mem && !device.isEmpty() && !layout.isEmpty() && !serial.isEmpty()) {
             lastTick=pages[output].get(8);
             clips=pages[output].get(12);
@@ -809,7 +824,7 @@ struct Equalizer::Impl {
         result["device"]=device;
         result["deviceTitle"]=title;
         result["layout"]=layout;
-        result["pending"]=deadline.isActive() ? output : -1;
+        result["pending"]=deadline.isActive() || retry.isActive() ? output : -1;
         return result;
     }
 

@@ -54,19 +54,31 @@ cleanup(){
     wait || true
 }
 trap cleanup EXIT
+build/bin/som31-ctrl --serve & ctrl=$!
+wait_state(){
+    for attempt in {1..60}; do
+        if build/bin/som31-ctrl estado 2>/dev/null | jq -e "$1" >/dev/null; then return; fi
+        sleep .1
+    done
+    build/bin/som31-ctrl estado >&2
+    return 1
+}
+# No login o controlador pode chegar antes do servidor Pulse e da placa.
+wait_state '.audio == false'
 if [[ "${1:-}" != quick ]];then
     pipewire >"$HOME/pw.log" 2>&1 & pw=$!
     sleep .4
     wireplumber -p policy >"$HOME/wp.log" 2>&1 & wp=$!
     pipewire-pulse >"$HOME/pulse.log" 2>&1 & pulse=$!
-    sleep .7
-    pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=virtual node.description=Virtual media.class=Audio/Sink audio.position=[ FL FR FC LFE ] object.linger=true }'
+    wait_state '.audio and .saida == "" and (.filtro | not)'
     pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=fone node.description=Fone media.class=Audio/Sink audio.position=[ FL FR ] object.linger=true priority.session=800 }'
+    wait_state '.saida == "fone" and .filtro'
+    python3 -B tests/chrome.py
+    pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=virtual node.description=Virtual media.class=Audio/Sink audio.position=[ FL FR FC LFE ] object.linger=true }'
     sleep .8
     pactl set-default-sink virtual
+    wait_state '.saida == "virtual" and .filtro'
 fi
-build/bin/som31-ctrl --serve & ctrl=$!
-sleep .7
 build/bin/som31-ctrl estado
 kcmshell6 --list 2>/dev/null | grep kcm_som31
 if [[ "${1:-}" != audio ]];then

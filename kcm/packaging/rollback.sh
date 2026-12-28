@@ -22,6 +22,7 @@ if [[ -d ./nativo ]]; then
     cp -a ./nativo/. "$app/nativo/"
 fi
 systemctl --user daemon-reload
+if [[ -f ./controller-disabled ]]; then systemctl --user disable som31-controle.service; fi
 if [[ -f ./engine-enabled ]]; then systemctl --user enable som31.service; fi
 systemctl --user start som31-controle.service
 kbuildsycoca6 --noincremental >/dev/null 2>&1 || true

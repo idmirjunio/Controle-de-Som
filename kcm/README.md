@@ -15,9 +15,10 @@ Em janelas estreitas, selecione a página na lista superior. Durante o aprendiza
 ## Funcionamento
 
 - O KDE carrega o plugin C++ e QML `kcm_som31` na janela das Configurações do Sistema. O plugin usa o socket privado `$XDG_RUNTIME_DIR/som31/controle.sock`.
-- `som31-controle.service` executa um único controlador C++/Qt, `som31-ctrl --serve`. Ele escuta eventos de áudio pelo PipeWire Pulse, controla MIDI via ALSA, porta serial e player, e detecta fontes multicanal. Com isso, os controles físicos funcionam mesmo com o KCM fechado.
+- `som31-controle.service` inicia com a sessão gráfica do KDE e executa um único controlador C++/Qt, `som31-ctrl --serve`. Ele aguarda o PipeWire Pulse e a saída padrão, controla MIDI via ALSA, porta serial e player, e detecta fontes multicanal. Em **Sessão**, a opção **Ativar controles ao entrar no KDE** define se o mixer e as controladoras começam ativos ou em pausa. O serviço mantém a detecção de saídas e o equalizador nos dois casos.
 - O Master e o equalizador acompanham a saída padrão do KDE, física ou virtual. A lista em **Equalizador → Saída do KDE** mostra as saídas existentes. Escolher outra saída nessa lista também muda o padrão do sistema. O Som31 respeita o perfil da placa e os canais anunciados pelo dispositivo.
-- `som31-init` prepara a memória dos filtros. O controlador liga `som31-filtro` à saída selecionada pelo número de série do PipeWire. O WirePlumber encaminha o áudio pelo filtro interno sem publicar uma placa ou uma saída selecionável. O equalizador atende estéreo, AUX0/AUX1 e 3.1 com canais identificados. Nos demais mapas, o mixer continua funcionando e o áudio segue direto.
+- `som31-init` prepara a memória dos filtros. O controlador liga `som31-filtro` à saída selecionada pelo número de série do PipeWire. O WirePlumber encaminha o áudio pelo equalizador em estéreo, AUX0/AUX1 e 3.1 com canais identificados. Nos demais mapas, o mixer continua funcionando e o áudio segue direto.
+- Para que o Chrome e outros clientes Pulse consigam iniciar a reprodução, o filtro recebe áudio como uma saída virtual de baixa prioridade. Ele pode aparecer no `pactl` ou em outros mixers como **Equalizador Som31** (`som31.eq`). Mantenha a saída desejada como padrão do KDE. O KCM exclui o próprio filtro e a saída temporária `auto_null` da lista de destinos.
 - O canal associado à antiga placa passa a controlar o Master. O EQ usa os ajustes de estéreo antes chamados de verde e os de 3.1 nos respectivos mapas. Os outros ajustes permanecem no arquivo de perfis para compatibilidade.
 - Os ajustes e mapeamentos permanecem em `~/.config/som31`. O Python 3 é usado nos testes e na atualização da extensão Wheels durante a instalação. O serviço e a interface são nativos.
 
@@ -41,7 +42,9 @@ bash build.sh install
 
 O primeiro comando só compila e prepara `build/stage`. O segundo roda testes do equalizador, MIDI, serial simulado, login e da interface em uma sessão isolada com PipeWire, WirePlumber e D-Bus próprios. A comparação das páginas de áudio usa Python 3 e dados de referência em `tests/eq_reference.bin.gz`. A bancada usa o motor de `../ferramentas/nativo/build` ou da instalação local. Para indicar outro caminho, defina `SOM31_ENGINE_DIR`. As imagens de cada aba ficam em `build/shots`.
 
-O terceiro comando atualiza o plugin, o controlador e os auxiliares do KCM. Quando encontra a extensão local do Som31, o instalador guarda uma cópia do arquivo original e atualiza o limite do pitch para 200%. Reabra o YouTube Music para carregar a versão atualizada. Apenas a cópia do plugin para a pasta de módulos do KDE requer autorização administrativa. O instalador guarda o serviço antigo e seu executável no backup, inicia o controlador atualizado e confere a mixagem e a saída padrão. A preferência de início automático do controlador é preservada. Feche e reabra as Configurações do Sistema se a versão anterior do plugin já estiver carregada.
+A bancada inicia o controlador antes de disponibilizar o áudio e verifica o fim da reprodução pelo Pulse em estéreo e 3.1. Com Google Chrome ou Chromium e FFmpeg instalados, também reproduz um vídeo WebM local em um perfil temporário do navegador. O teste exige que o vídeo termine e que o equalizador processe o áudio. Para repetir os testes de áudio após compilar, execute `bash tests/bench.sh audio`. O teste `bash tests/service.sh` verifica a habilitação para o login e a reversão em uma pasta temporária.
+
+O terceiro comando atualiza o plugin, o controlador e os auxiliares do KCM. Quando encontra a extensão local do Som31, o instalador guarda uma cópia do arquivo original e atualiza o limite do pitch para 200%. Reabra o YouTube Music para carregar a versão atualizada. Apenas a cópia do plugin para a pasta de módulos do KDE requer autorização administrativa. O instalador faz backup, habilita o serviço para os próximos logins, inicia o controlador atualizado e confere a mixagem e a saída padrão. A preferência de pausa dos controles é preservada. Feche e reabra as Configurações do Sistema se a versão anterior do plugin já estiver carregada.
 
 ## Diagnóstico e reversão
 
@@ -49,6 +52,7 @@ O terceiro comando atualiza o plugin, o controlador e os auxiliares do KCM. Quan
 systemsettings kcm_som31 --args mixer
 ~/.local/lib/som31/nativo/som31-ctrl estado
 systemctl --user status som31-controle.service
+systemctl --user is-enabled som31-controle.service
 pactl get-default-sink
 journalctl --user -u som31-controle.service -b -n 50
 ```

@@ -24,6 +24,9 @@ grep -Fqx 'ExecStart=%h/.local/lib/som31/nativo/som31-ctrl --serve' "$unit/som31
 backup=$(mktemp -d "$state/backups/kcm-XXXXXXXX")
 echo "Backup: $backup"
 cp -p "$unit/som31-controle.service" "$desktop" "$backup/"
+if ! systemctl --user is-enabled --quiet som31-controle.service; then
+    touch "$backup/controller-disabled"
+fi
 if [[ -f "$unit/som31.service" ]]; then
     cp -p "$unit/som31.service" "$backup/"
     systemctl --user is-enabled --quiet som31.service && touch "$backup/engine-enabled"
@@ -64,16 +67,22 @@ for f in som31-init som31-ctrl som31-filtro som31.so som31st.so libQt6WebSockets
 done
 install -m 0644 packaging/som31-controle.service "$unit/"
 if [[ ${1:-} != --audio-only ]]; then install -m 0600 packaging/som31.desktop "$desktop"; fi
-systemctl --user daemon-reload
-systemctl --user start som31-controle.service
+# O serviço mantém a detecção e o EQ mesmo quando os controles estão em pausa.
+systemctl --user enable --now som31-controle.service
+systemctl --user is-enabled --quiet som31-controle.service
+check_controller(){
+    local expected="$1"
+    if [[ "$expected" == auto_null ]]; then expected=""; fi
+    "$app/nativo/som31-ctrl" estado | jq -e --arg out "$expected" 'select(.nativo and .audio and .saida==$out and .bandeja==false)'
+}
 for attempt in {1..45}; do
-    if "$app/nativo/som31-ctrl" estado 2>/dev/null | jq -e --arg out "$(pactl get-default-sink)" '.nativo and .audio and (.saida==$out)' >/dev/null; then break; fi
+    if check_controller "$(pactl get-default-sink)" >/dev/null 2>&1; then break; fi
     sleep .25
 done
 current=$(pactl get-default-sink)
-"$app/nativo/som31-ctrl" estado | jq -e --arg out "$current" 'select(.nativo and .audio and .saida==$out and .bandeja==false)'
-[[ "$out" == som31.caixas || "$current" == "$out" ]]
-[[ "$current" != som31.caixas ]]
+check_controller "$current"
+[[ "$out" == som31.caixas || "$out" == auto_null || "$current" == "$out" ]]
+[[ "$current" != som31.caixas && "$current" != som31.eq ]]
 [[ "$(jq -r '.active_profile' "$HOME/.config/som31/mixer/config.json")" == "$old" ]]
 trap - ERR INT TERM
 kbuildsycoca6 --noincremental >/dev/null 2>&1 || true

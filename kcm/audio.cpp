@@ -14,6 +14,7 @@
 namespace {
 using J=QJsonObject;
 using A=QJsonArray;
+const QString filterName=QStringLiteral("som31.eq");
 QString prop(pa_proplist *p,const char *key){return QString::fromUtf8(pa_proplist_gets(p,key));}
 void drop(pa_operation *o){if(o)pa_operation_unref(o);}
 QString resolve(pa_proplist *p) {
@@ -69,7 +70,11 @@ struct Audio::Engine {
     QSet<unsigned> guarded;
     A channels;
     QString defaultSink, defaultSource;
+    uint32_t filterSink=PA_INVALID_INDEX;
     QStringList announced;
+    bool onDefaultOutput(const Stream &s,const Device &output) const {
+        return s.sink==output.index || (filterSink!=PA_INVALID_INDEX && s.sink==filterSink);
+    }
     void syncOutput(){
         auto it=devs.constFind("sink:"+defaultSink);
         const Device d=q.online && it!=devs.cend() ? *it : Device{};
@@ -88,9 +93,8 @@ struct Audio::Engine {
         QObject::connect(&coalesce,&QTimer::timeout,&q,[this]{
             bool multi=false;
             auto sp=devs.constFind("sink:"+defaultSink);
-            // Pulse reports an invalid sink for streams connected through an internal filter.
             if(sp!=devs.cend())for(const auto &s:std::as_const(streams))
-                if((s.sink==sp->index || s.sink==PA_INVALID_INDEX) && !s.corked && !s.mute && s.volume.channels>2){multi=true;break;}
+                if(onDefaultOutput(s,*sp) && !s.corked && !s.mute && s.volume.channels>2){multi=true;break;}
             emit q.multi(multi);emit q.updated();
         });
     }
@@ -99,6 +103,7 @@ struct Audio::Engine {
         if(!ctx)return;
         pa_context_set_state_callback(ctx,nullptr,nullptr);
         pa_context_disconnect(ctx);pa_context_unref(ctx);ctx=nullptr;
+        filterSink=PA_INVALID_INDEX;
         devs.clear();cards.clear();streams.clear();guarded.clear();routed.clear();defaultSink.clear();defaultSource.clear();
     }
     void changed(){ if(!coalesce.isActive())coalesce.start(16); }
@@ -137,6 +142,7 @@ struct Audio::Engine {
         case PA_SUBSCRIPTION_EVENT_SINK:case PA_SUBSCRIPTION_EVENT_SOURCE:{
             bool output=(t&PA_SUBSCRIPTION_EVENT_FACILITY_MASK)==PA_SUBSCRIPTION_EVENT_SINK;
             if(del){
+                if(output && id==e.filterSink)e.filterSink=PA_INVALID_INDEX;
                 e.devs.removeIf([&](auto it){return it->index==id && it->kind==(output?"sink":"source");});
                 if(output)e.syncOutput();
             }
@@ -153,7 +159,8 @@ struct Audio::Engine {
         if(!i)return;
         QString next=QString::fromUtf8(i->default_sink_name);
         e.defaultSource=QString::fromUtf8(i->default_source_name);
-        if(next!=e.defaultSink){
+        // Never feed the filter back into itself if selected in an external mixer.
+        if(next!=filterName && next!=e.defaultSink){
             e.defaultSink=next;
             e.syncOutput();
         }
@@ -173,6 +180,16 @@ struct Audio::Engine {
     template<typename T>void device(const T*i,QString kind){
         if(!i)return;
         QString name=QString::fromUtf8(i->name);
+        // PipeWire removes this fallback as soon as another sink appears.
+        // Attaching the EQ to it would repeatedly remove and recreate both.
+        if(kind=="sink" && name=="auto_null")return;
+        // Pulse must see the EQ as a sink, but the Master and the device
+        // selector always follow the output behind it.
+        if(kind=="sink" && name==filterName){
+            filterSink=i->index;
+            changed();
+            return;
+        }
         if(kind=="source" && name.endsWith(".monitor"))return;
         QStringList labels;
         for(int j=0;j<i->channel_map.channels;j++)labels<<QString::fromUtf8(pa_channel_position_to_string(i->channel_map.map[j]));
@@ -238,7 +255,7 @@ struct Audio::Engine {
             emit q.live(a["id"].toInt(),qMin(1.,avg(s.volume)),s.mute);return;
         }
         auto dest=devs.constFind("sink:"+defaultSink);
-        if(dest!=devs.cend() && s.sink!=PA_INVALID_INDEX && dest->index!=s.sink && !a["routing_paused_apps"].toArray().contains(s.name)
+        if(dest!=devs.cend() && s.sink!=PA_INVALID_INDEX && !onDefaultOutput(s,*dest) && !a["routing_paused_apps"].toArray().contains(s.name)
            && clock.elapsed()-routed.value(s.id,-3000)>2000){
             bool effects=false;
             for(const auto&d:std::as_const(devs))if(d.kind=="sink" && d.index==s.sink && d.name.contains("easyeffects",Qt::CaseInsensitive))effects=true;

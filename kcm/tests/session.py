@@ -36,6 +36,16 @@ def vol(name):
     v=stream(name)
     return round(next(iter(v['volume'].values()))['value']/65536,3) if v else None
 def multi():return struct.unpack_from('=I',Path(os.environ['SOM31_PANEL']).read_bytes(),56)[0]
+def check_playback():
+    # A link alone does not prove Pulse acknowledged stream creation. Send
+    # 200 ms of silence and require both the drain and the DSP to progress.
+    panel=Path(os.environ['SOM31_PANEL']+('.verde' if state()['eq']['output'] else ''))
+    def ticks():return struct.unpack_from('=I',panel.read_bytes(),8)[0]
+    before=ticks()
+    sp.run(['pacat','--playback','--client-name=Google Chrome','--stream-name=Playback',
+            '--format=float32le','--rate=48000','--channels=2','--latency-msec=30'],
+           input=bytes(9600*2*4),timeout=4,check=True)
+    assert ticks()!=before, 'O áudio não passou pelo equalizador'
 ps=[]
 def play(name,count=2):
     p=sp.Popen(['pacat','--playback','--client-name',name,'--stream-name','Silencio','--channels',str(count),'--rate','48000'],stdin=open('/dev/zero','rb'))
@@ -49,6 +59,7 @@ try:
     assert {d['name'] for d in s['devices'] if d['kind']=='sink'}=={'virtual','fone'}
     assert 'som31.placa' not in pactl('list','short','cards')
     assert linked('virtual') and s['eq']['layout']=='3.1'
+    check_playback()
     original=s['profile']['id']
     cmd('mix.duplicate',value='Bancada')
     assert state()['profile']['id']!=original
@@ -85,9 +96,14 @@ try:
         until(lambda: linked(name))
         until(lambda:vol('Nativo')==.43)
         assert state()['eq']['output']==int(name=='fone')
-        assert {row.split()[1] for row in pactl('list','short','sinks').splitlines()}=={'fone','virtual'}
+        sinks={row.split()[1]:int(row.split()[0]) for row in pactl('list','short','sinks').splitlines()}
+        assert set(sinks)=={'fone','virtual','som31.eq'}
+        assert {d['name'] for d in state()['devices'] if d['kind']=='sink'}=={'fone','virtual'}
+        assert 'sink:som31.eq' not in state()['levels']
+        until(lambda:stream('Nativo').get('sink')==sinks['som31.eq'])
         assert 'som31.eq:playback_FL' in sp.check_output(['pw-link','-l'],text=True)
-    print('Troca externa de saída e filtro interno sem placa virtual OK',flush=True)
+        check_playback()
+    print('Troca de saída e reprodução Pulse pelo filtro em estéreo e 3.1 OK',flush=True)
     cmd('mix.knob',id=id,value=True,binding={'hz':125,'outputs':[0,1]})
     cmd('eq.gain',id=id,db=-4,manual=True)
     assert state()['eq']['gains'][str(id)]['db']==-4
@@ -142,6 +158,16 @@ try:
     pactl('set-default-sink','fone')
     until(lambda:linked('fone'))
     print('Saída mono preservada sem forçar um mapa estéreo OK',flush=True)
+    pactl('set-default-sink','som31.eq')
+    until(lambda:pactl('get-default-sink').strip()=='som31.eq')
+    check_playback()
+    assert state()['eq']['device']=='fone'
+    pactl('set-default-sink','fone')
+    until(lambda:linked('fone'))
+    sp.check_call(['pw-link','-d','som31.dsp:output_FL','fone:playback_FL'])
+    until(lambda:linked('fone'))
+    check_playback()
+    print('Seleção externa do filtro e recuperação de um canal desconectado OK',flush=True)
 finally:
     for p in ps:
         if p.poll() is None:p.terminate();p.wait()

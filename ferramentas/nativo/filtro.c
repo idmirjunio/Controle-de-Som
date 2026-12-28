@@ -9,7 +9,8 @@ struct filter {
     struct pw_main_loop *main;
     const char *serial;
     uint32_t target, playback;
-    bool ready;
+    uint32_t links[4];
+    unsigned connected, channels;
 };
 
 static void stop(void *data, int sig) {
@@ -31,7 +32,7 @@ static void global(void *data, uint32_t id, uint32_t permissions, const char *ty
     struct filter *f = data;
     (void)permissions;
     (void)version;
-    if (!props || f->ready) return;
+    if (!props || f->connected == f->channels) return;
     if (!strcmp(type, PW_TYPE_INTERFACE_Node)) {
         const char *serial = spa_dict_lookup(props, PW_KEY_OBJECT_SERIAL);
         const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
@@ -41,14 +42,30 @@ static void global(void *data, uint32_t id, uint32_t permissions, const char *ty
         const char *in = spa_dict_lookup(props, PW_KEY_LINK_INPUT_NODE);
         const char *out = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_NODE);
         if (in && out && strtoul(in, NULL, 10) == f->target && strtoul(out, NULL, 10) == f->playback) {
-            f->ready = true;
+            f->links[f->connected++] = id;
+            if (f->connected < f->channels) return;
             puts("ready");
             fflush(stdout);
         }
     }
 }
+
+// Se o destino ou uma das ligações desaparecer, retire o filtro do caminho
+// dos aplicativos. O controlador pode religá-lo à saída que continuar válida.
+static void global_remove(void *data, uint32_t id) {
+    struct filter *f = data;
+    if (id == f->target || id == f->playback) {
+        pw_main_loop_quit(f->main);
+        return;
+    }
+    for (unsigned i = 0; i < f->connected; i++)
+        if (id == f->links[i]) {
+            pw_main_loop_quit(f->main);
+            return;
+        }
+}
 static const struct pw_registry_events registry_events = {
-    .version = PW_VERSION_REGISTRY_EVENTS, .global = global
+    .version = PW_VERSION_REGISTRY_EVENTS, .global = global, .global_remove = global_remove
 };
 
 int main(int argc, char **argv) {
@@ -63,9 +80,12 @@ int main(int argc, char **argv) {
         "nodes=[{ type=ladspa name=eq plugin=som31st label=verde }] "
         "inputs=[ \"eq:FL\" \"eq:FR\" ] outputs=[ \"eq:L\" \"eq:R\" ]";
     char args[2048];
+    // O servidor Pulse só conclui a abertura de novos fluxos se o destino
+    // for um Audio/Sink reconhecido. O lado de reprodução continua interno.
     int n = snprintf(args, sizeof args,
         "audio.rate=48000 media.name=Som31 filter.graph={ %s } "
-        "capture.props={ node.name=som31.eq media.class=Audio/Sink/Internal "
+        "capture.props={ node.name=som31.eq media.class=Audio/Sink "
+        "node.description=\"Equalizador Som31\" node.virtual=true device.class=filter priority.session=-1 "
         "filter.smart=true filter.smart.target={ \"object.serial\":\"%s\" } "
         "channelmix.upmix=false audio.position=[ %s ] state.restore-props=false } "
         "playback.props={ node.name=som31.dsp media.class=Stream/Output/Audio/Internal "
@@ -77,7 +97,8 @@ int main(int argc, char **argv) {
 
     pw_init(&argc, &argv);
     struct filter f = { .main = pw_main_loop_new(NULL), .serial = argv[1],
-                        .target = SPA_ID_INVALID, .playback = SPA_ID_INVALID };
+                        .target = SPA_ID_INVALID, .playback = SPA_ID_INVALID,
+                        .channels = surround ? 4 : 2 };
     if (!f.main) return 1;
     struct pw_loop *loop = pw_main_loop_get_loop(f.main);
     pw_loop_add_signal(loop, SIGINT, stop, f.main);
