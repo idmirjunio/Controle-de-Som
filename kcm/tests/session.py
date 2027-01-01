@@ -86,6 +86,10 @@ def check_aux():
         cmd('eq.flat')
     cmd('eq.restore')
     if os.environ.get('SOM31_PREVIEW_AUX'):
+        eq=state()['eq']
+        cmd('eq.rename',mapKey=eq['mapKey'],position='AUX3',value='Retorno DJ')
+        renamed=state()['eq']
+        assert renamed['names'][3]=='Retorno DJ' and renamed['positions']==eq['positions']
         for width in (610,946):
             shots=Path(os.environ['SHOTS'])/f'aux-{width}'
             shots.mkdir(exist_ok=True)

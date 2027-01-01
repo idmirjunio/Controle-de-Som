@@ -23,7 +23,12 @@ C.Dialog {
     readonly property bool wrongProfile: !!profileKey && profileKey !== eq?.key
     readonly property bool invalidTarget: detented && outputs.some(i => !allowed(i))
     readonly property bool canSave: !wrongProfile && !invalidTarget && channelId >= 0
-    readonly property var names: eq.layout === "multi" ? eq.names : ["Esquerda","Direita","Central","Subwoofer"]
+    readonly property var names: {
+        const active = eq.names || []
+        // Older profiles also expose inactive targets for the other pair.
+        if (eq.layout === "multi") return active
+        return ["Esquerda","Direita","Central","Subwoofer"].map((name,i) => active[i] || name)
+    }
     readonly property var centers: [85,1000,6000]
     readonly property var profileNames: ({musica:"3.1", cinema:"3.1", verde:"Estéreo"})
     readonly property int gap: Kirigami.Units.smallSpacing
@@ -249,7 +254,10 @@ C.Dialog {
                         required property int index
                         Layout.fillWidth: true
                         C.CheckBox {
+                            Layout.maximumWidth: root.width * 0.48
                             text: root.names[row.index]
+                            C.ToolTip.visible: hovered && implicitWidth > width
+                            C.ToolTip.text: text
                             checked: root.outputs.includes(row.index)
                             enabled: checked || root.allowed(row.index)
                             onClicked: root.setChannel(row.index,checked)

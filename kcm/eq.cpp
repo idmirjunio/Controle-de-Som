@@ -66,15 +66,18 @@ QStringList channelMap(const QStringList &names)
     return result;
 }
 
-Array channelNames(const QStringList &map)
+QString defaultName(const QString &id)
 {
-    Array names;
-    for (const auto &id : map) {
-        QString label=id;
-        for (auto pos : positions) if (id==pos.pw) { label=pos.title; break; }
-        names.append(label);
-    }
-    return names;
+    for (auto pos : positions) if (id==pos.pw) return pos.title;
+    return id;
+}
+
+bool validName(const QString &name)
+{
+    return name.size()<=80 && !name.trimmed().isEmpty()
+        && std::none_of(name.begin(),name.end(),[](QChar c) {
+            return c.category()==QChar::Other_Control || c==QChar::LineSeparator || c==QChar::ParagraphSeparator;
+        });
 }
 
 QString mapKey(const QString &device, const QStringList &map)
@@ -196,6 +199,16 @@ bool validate(const Object &data)
         || !data["reverse"].isBool() || !data["inverted"].isBool()
         || data["stereo"].toObject().size() != 3) return false;
     if (data.contains("maps") && !data["maps"].isObject()) return false;
+    if (data.contains("channelNames") && !data["channelNames"].isObject()) return false;
+    const auto names=data["channelNames"].toObject();
+    for (auto it=names.begin(); it!=names.end(); ++it) {
+        if (!it.value().isObject() || it.key().indexOf('/')<=0) return false;
+        const auto ids=it.key().section('/',1).split(',');
+        const auto labels=it.value().toObject();
+        if (ids.size()>SOM31_MAX_CHANNELS) return false;
+        for (auto label=labels.begin(); label!=labels.end(); ++label)
+            if (!ids.contains(label.key()) || !validName(label.value().toString())) return false;
+    }
     const auto maps=data["maps"].toObject();
     const auto keys=maps.keys();
     for (int k = 0; k < profiles.size()+keys.size(); ++k) {
@@ -899,8 +912,12 @@ struct Equalizer::Impl {
     }
     void update(bool persist, bool all=false)
     {
-        snapshot = {};
         publish(all);
+        notifyChange(persist);
+    }
+    void notifyChange(bool persist)
+    {
+        snapshot = {};
         if (persist && valid) {
             saved = "Salvando…";
             saveTimer.start();
@@ -955,10 +972,19 @@ struct Equalizer::Impl {
     {
         if (snapshot.isEmpty()) {
             const auto p=profile();
+            // Stereo and AUX can share EQ settings but still have different labels.
+            const auto key=mapKey(device,map);
+            const auto labels=data["channelNames"][key].toObject();
+            Array names, originals;
+            for (const auto &id : map) {
+                const auto original=defaultName(id);
+                originals.append(original);
+                names.append(labels[id].toString(original));
+            }
             Object gains;
             for (int id : order) gains[QString::number(id)]=gainInfo(routedData(),output,bindings.value(id));
             snapshot = {{"output",output},{"key",bindingKey(data,output)},{"profile",p},
-                {"positions",Array::fromStringList(map)},{"names",channelNames(map)},
+                {"positions",Array::fromStringList(map)},{"mapKey",key},{"names",names},{"defaultNames",originals},
                 {"physical",physical(routedData(),output)},{"gains",gains},{"catalog",catalog(data)},
                 {"inverted",data["inverted"]},{"reverse",data["reverse"]},{"swap",data["swap"]},
                 {"selected",selected},{"solo",solo}};
@@ -1133,6 +1159,26 @@ QString Equalizer::command(QString op, Object args)
     const bool stereo=d->output!=0;
     if (op=="gain") return d->gain(args);
     if (op=="test") return d->startTest();
+    if (op=="rename") {
+        if (!d->valid) return invalid;
+        const auto key=mapKey(d->device,d->map);
+        const auto id=d->map.value(idx);
+        if (id.isEmpty() || d->device.isEmpty() || args["mapKey"]!=key || args["position"]!=id)
+            return "A saída ou o canal mudou. Selecione o canal novamente.";
+        const auto name=value.toString().trimmed();
+        if (!value.isString() || (!name.isEmpty() && !validName(name)))
+            return "Use até 80 caracteres em uma única linha.";
+        auto names=d->data.value("channelNames").toObject();
+        auto labels=names.value(key).toObject();
+        if (name.isEmpty() || name==defaultName(id)) labels.remove(id);
+        else labels[id]=name;
+        if (labels==names.value(key).toObject()) return {};
+        if (labels.isEmpty()) names.remove(key);
+        else names[key]=labels;
+        d->data["channelNames"]=names;
+        d->notifyChange(true);
+        return {};
+    }
     if (op=="save") {
         auto error=d->save();
         Q_EMIT changed();
@@ -1154,6 +1200,10 @@ QString Equalizer::command(QString op, Object args)
         const auto incoming=imported.value("maps").toObject();
         for (auto it=incoming.begin(); it!=incoming.end(); ++it) maps[it.key()]=it.value();
         if (!maps.isEmpty()) next["maps"]=maps;
+        auto names=next.value("channelNames").toObject();
+        const auto labels=imported.value("channelNames").toObject();
+        for (auto it=labels.begin(); it!=labels.end(); ++it) names[it.key()]=it.value();
+        if (!names.isEmpty()) next["channelNames"]=names;
         next["surround"]=imported.value("surround");
         next["surroundBinding"]=imported.value("surroundBinding");
         if (full) {

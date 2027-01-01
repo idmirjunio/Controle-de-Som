@@ -183,11 +183,15 @@ Item {
                         Layout.minimumWidth: 0
                         checked: root.selected === index
                         Accessible.name: root.names[index] + (ch.mute ? " · mudo" : "")
+                        C.ToolTip.visible: hovered && (label.truncated || root.names[index] !== root.eq.defaultNames?.[index])
+                        C.ToolTip.text: root.names[index] + " · " + root.eq.positions?.[index]
                         onClicked: root.send("select", {value:index})
                         contentItem: ColumnLayout {
                             spacing: root.gap
                             C.Label {
+                                id: label
                                 Layout.fillWidth: true
+                                textFormat: Text.PlainText
                                 text: root.names[index] + (speaker.ch.mute ? " · mudo" : "")
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
@@ -213,12 +217,29 @@ Item {
                     }
                 }
             }
-            Hint {
+            RowLayout {
                 Layout.fillWidth: true
-                text: root.eq.solo >= 0 ? "Ouvindo apenas " + (root.names[root.eq.solo] || "").toLowerCase() + ". Desmarque “Ouvir só esta” para ouvir todas."
-                    : root.dynamicMap ? (root.names.length === 1 ? "1 canal" : root.names.length + " canais independentes")
-                    : root.route ? "Estéreo · esquerda e direita"
-                    : "O canal central reproduz o áudio central da fonte."
+                Hint {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    textFormat: Text.PlainText
+                    text: root.eq.solo >= 0 ? "Ouvindo apenas " + root.names[root.eq.solo] + ". Desmarque “Ouvir só esta” para ouvir todas."
+                        : root.dynamicMap ? (root.names.length === 1 ? "1 canal" : root.names.length + " canais independentes")
+                        : root.route ? "Estéreo · esquerda e direita"
+                        : "O canal central reproduz o áudio central da fonte."
+                }
+                C.ToolButton {
+                    id: renameButton
+                    icon.name: "edit-rename"
+                    text: "Renomear canal…"
+                    enabled: !root.changing && root.eq.valid && !!root.eq.mapKey && root.selected < root.names.length
+                    onClicked: renameDialog.edit()
+                    Shortcut {
+                        sequence: "F2"
+                        enabled: root.visible && renameButton.enabled && !renameDialog.visible
+                        onActivated: renameDialog.edit()
+                    }
+                }
             }
 
             C.Frame {
@@ -537,6 +558,40 @@ Item {
         }
     }
     Modal {
+        id: renameDialog
+        property string mapKey
+        property string position
+        property string original
+        title: "Renomear canal " + position
+        standardButtons: C.Dialog.Save | C.Dialog.Cancel
+        function edit() {
+            mapKey = root.eq.mapKey
+            position = root.eq.positions[root.selected]
+            original = root.eq.defaultNames[root.selected]
+            channelName.text = root.names[root.selected]
+            open()
+        }
+        onOpened: {
+            channelName.forceActiveFocus()
+            channelName.selectAll()
+        }
+        contentItem: ColumnLayout {
+            C.TextField {
+                id: channelName
+                Layout.fillWidth: true
+                maximumLength: 80
+                placeholderText: renameDialog.original
+                Accessible.name: "Nome do canal"
+                onAccepted: renameDialog.accept()
+            }
+            Hint {
+                Layout.fillWidth: true
+                text: "Deixe em branco para voltar a “" + renameDialog.original + "”."
+            }
+        }
+        onAccepted: root.send("rename", {mapKey:mapKey, position:position, value:channelName.text})
+    }
+    Modal {
         id: question
         property string message
         property string op
@@ -545,6 +600,7 @@ Item {
             C.Label {
                 Layout.fillWidth: true
                 text: question.message
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
         }
@@ -576,6 +632,7 @@ Item {
             C.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
+                textFormat: Text.PlainText
                 text: "Substituir a equalização do destino pela de " + root.names[root.selected] + "? Canais vinculados são atualizados juntos."
             }
             C.ComboBox {

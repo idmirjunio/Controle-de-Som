@@ -24,6 +24,8 @@ Em janelas estreitas, selecione a página na lista superior. Durante o aprendiza
 
 ## Equalização por canal
 
+Para dar um nome ao canal, selecione-o na aba **Equalizador**, clique em **Renomear canal…** ou pressione **F2** e salve. Deixe o campo em branco e salve para voltar ao nome original. Os nomes ficam associados à saída e ao mapa de canais, aparecem também nos controles de faixa e acompanham a exportação dos perfis. Renomear um canal preserva o roteamento e os ajustes de áudio.
+
 Em mapas novos, cada posição tem 11 bandas, ganho, atraso, polaridade, mudo, solo, teste e medidor próprios. A aba Equalizador mostra os canais na ordem anunciada. Em uma placa com AUX0 a AUX3, o estéreo usa o primeiro par. Os demais canais podem receber sinais independentes. AUX3 não indica um subwoofer. A identificação do subwoofer vem da posição LFE.
 
 O controlador guarda os novos perfis em `perfis.json` por nome da saída e mapa ordenado. Salvar, restaurar e copiar bandas atuam no perfil selecionado. A exportação inclui todos os mapas e a importação mantém os mapas ausentes no arquivo. O estéreo e o par AUX0/AUX1 continuam usando o perfil verde. A combinação FL, FR, FC e LFE mantém o processamento 3.1 especializado.

@@ -33,6 +33,10 @@ int main(int argc, char **argv)
         };
         auto state=[&]() {return QJsonValue(eq.state());};
         auto channel=[&](int index) {return state()["profile"]["channels"][index];};
+        auto renameArgs=[&](QString name) {
+            const auto s=state();
+            return Object{{"mapKey",s["mapKey"]},{"position",s["positions"][s["selected"].toInt()]},{"value",name}};
+        };
         CHECK(state()["online"]==false);
         eq.setDevice("teste","Teste","",{"front-left","front-right","front-center","lfe"});
         CHECK(state()["layout"]=="3.1");
@@ -73,6 +77,12 @@ int main(int argc, char **argv)
         command("select",{{"value",3}});
         CHECK(state()["solo"]==3);
         checkSolo(3);
+        const QByteArray beforeRename(reinterpret_cast<const char *>(mem),4096);
+        command("rename",renameArgs("  Sub da sala  "));
+        CHECK(state()["names"][3]=="Sub da sala" && state()["positions"][3]=="LFE");
+        CHECK(!std::memcmp(mem,beforeRename.constData(),4096));
+        command("rename",renameArgs(" "));
+        CHECK(state()["names"][3]=="Subwoofer");
         command("leave");
         CHECK(state()["solo"]==-1);
         checkSolo(-1);
@@ -116,6 +126,10 @@ int main(int argc, char **argv)
         command("flip",{{"side",0},{"value",true}});
         command("band",{{"band",0},{"field","gain"},{"value",-7}});
         command("copy",{{"value",1}});
+        command("rename",renameArgs("Monitor E"));
+        const auto stale=renameArgs("Nome de outra saída");
+        eq.setDevice("fone2","Fone 2","",{"front-left","front-right"});
+        CHECK(!eq.command("rename",stale).isEmpty() && state()["names"][0]=="Esquerda");
         eq.setDevice("outro","Outro","",{"aux0","aux1"});
         command("select",{{"value",1}});
         CHECK(state()["key"]=="verde" && channel(1)["bands"][0]["gain"]==-7);
@@ -124,17 +138,23 @@ int main(int argc, char **argv)
         CHECK(state()["layout"]=="multi" && state()["positions"][3]=="AUX3");
         CHECK(state()["names"][3]=="AUX3" && channel(3)["bands"].toArray().size()==11);
         command("select",{{"value",3}});
+        CHECK(!eq.command("rename",renameArgs(QString(81,'a'))).isEmpty());
+        CHECK(!eq.command("rename",renameArgs("A\nB")).isEmpty());
+        command("rename",renameArgs("Retorno DJ"));
         command("band",{{"band",10},{"field","gain"},{"value",-6}});
         CHECK(channel(0)["bands"][10]["gain"]==0);
         command("copy",{{"value",2}});
         CHECK(channel(2)["bands"][10]["gain"]==-6);
+        CHECK(state()["names"][2]=="AUX2" && state()["names"][3]=="Retorno DJ");
         command("export",{{"path",exportFile}});
+        command("rename",renameArgs(""));
+        CHECK(state()["names"][3]=="AUX3");
         command("restore");
         CHECK(channel(3)["bands"][10]["gain"]==0);
         command("import",{{"path",exportFile}});
-        CHECK(channel(3)["bands"][10]["gain"]==-6);
+        CHECK(channel(3)["bands"][10]["gain"]==-6 && state()["names"][3]=="Retorno DJ");
         eq.setDevice("outra","AUX","",aux);
-        CHECK(channel(3)["bands"][10]["gain"]==0);
+        CHECK(channel(3)["bands"][10]["gain"]==0 && state()["names"][3]=="AUX3");
         eq.setDevice("placa","Mono","",{"mono"});
         CHECK(state()["names"].toArray().size()==1 && state()["names"][0]=="Mono");
         CHECK(!eq.command("link",{{"value",true}}).isEmpty());
@@ -156,7 +176,9 @@ int main(int argc, char **argv)
         next.start();
         next.setDevice("placa","Renomeada","",{"aux0","aux1","aux2","aux3"});
         CHECK(next.state().value("profile")["channels"][3]["bands"][10]["gain"]==-6);
+        CHECK(next.state().value("names")[3]=="Retorno DJ");
         next.setDevice("fone","Fone","",{"front-left","front-right"});
+        CHECK(next.state().value("names")[0]=="Monitor E");
         CHECK(next.state().value("profile")["channels"][1]["bands"][0]["gain"]==-7);
     }
     qInfo("Profiles, validation, routes, bindings, solo cleanup, import, export and restart OK.");
