@@ -4,15 +4,16 @@ Esta pasta contém o motor de áudio do Som31 e os comandos de depuração e tes
 
 ## Motor PipeWire
 
-`bash ferramentas/nativo/compilar.sh` produz três arquivos em `ferramentas/nativo/build/`. Esse comando só compila. Ele mantém o áudio da sessão em execução.
+`bash ferramentas/nativo/compilar.sh` produz quatro arquivos em `ferramentas/nativo/build/`. Esse comando só compila. Ele mantém o áudio da sessão em execução.
 
 | Fonte | Arquivo gerado | Uso |
 |---|---|---|
 | `filtro.c` | `som31-filtro` | Conecta o filtro interno à saída padrão escolhida no KDE |
 | `som31.c` | `som31.so` | Processamento LADSPA em 3.1 |
 | `estereo.c` | `som31st.so` | Processamento LADSPA das rotas estéreo |
+| `multi.c` | `som31multi.so` | Processamento LADSPA independente para 1 a 32 canais |
 
-O cabeçalho `tone.h` contém as definições comuns aos dois filtros. Os filtros usam as páginas de memória preparadas pelo inicializador nativo e atualizadas pelo equalizador. A unidade [som31-controle.service](../kcm/packaging/som31-controle.service) mostra o caminho das bibliotecas e da página de controle.
+O cabeçalho `tone.h` contém os controles de faixa dos três filtros. O arquivo `multi.h` define a página versionada `painel.bin.multi` dos mapas dinâmicos. Os filtros usam as páginas de memória preparadas pelo inicializador nativo e atualizadas pelo equalizador. A unidade [som31-controle.service](../kcm/packaging/som31-controle.service) mostra o caminho das bibliotecas e da página de controle.
 
 A compilação usa GCC, `libpipewire-0.3-dev`, `libspa-0.2-dev` e `ladspa-sdk`. O script aceita os cabeçalhos locais em `.sdk/` na raiz ou no caminho indicado por `SOM31_INCLUDE`. As dependências Qt do KCM ficam separadas, em `kcm/sdk/` ou nos pacotes do sistema.
 

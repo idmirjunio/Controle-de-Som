@@ -7,7 +7,7 @@ if [[ ${1:-} != --inside ]]; then
     engine="${SOM31_ENGINE_DIR:-}"
     if [[ -z "$engine" ]]; then
         for dir in "$PWD/../ferramentas/nativo/build" "$HOME/.local/lib/som31/nativo"; do
-            if [[ -x "$dir/som31-filtro" && -f "$dir/som31.so" && -f "$dir/som31st.so" ]]; then
+            if [[ -x "$dir/som31-filtro" && -f "$dir/som31.so" && -f "$dir/som31st.so" && -f "$dir/som31multi.so" ]]; then
                 engine="$dir"
                 break
             fi
@@ -97,6 +97,7 @@ if [[ "${1:-}" != audio ]];then
     fi
 fi
 if [[ "${1:-}" != quick ]];then
+    if [[ "${1:-}" == full ]]; then export SOM31_PREVIEW_AUX=1; fi
     python3 -B tests/session.py
 fi
 build/bin/som31-ctrl sair

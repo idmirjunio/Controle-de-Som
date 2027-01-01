@@ -17,7 +17,7 @@ install -m 0644 packaging/"$unit" "$units/"
 cp packaging/som31.desktop "$HOME/.local/share/applications/"
 touch "$units/graphical-session.target" "$plugin" "$stage$plugin" "$HOME/etc/som31/perfis.json"
 echo '{"active_profile":"teste"}' > "$HOME/etc/som31/mixer/config.json"
-touch "$stage"/usr/bin/{som31-init,som31-filtro,som31.so,som31st.so}
+touch "$stage"/usr/bin/{som31-init,som31-filtro,som31.so,som31st.so,som31multi.so}
 cat > "$stage/usr/bin/som31-ctrl" <<'EOF'
 #!/bin/bash
 test -f "$HOME/started" || exit 1

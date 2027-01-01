@@ -19,7 +19,8 @@ Item {
     readonly property var channels: profile.channels || []
     readonly property var channel: channels[selected] || ({})
     readonly property var bands: channel.bands || []
-    readonly property var names: ["Esquerda", "Direita", "Central", "Subwoofer"]
+    readonly property var names: eq.names || []
+    readonly property bool dynamicMap: eq.layout === "multi"
     property var devices: []
     property bool controls: false
     signal selectOutput(string name)
@@ -161,18 +162,18 @@ Item {
                 type: Kirigami.MessageType.Warning
                 text: root.eq.valid === false ? root.eq.status
                     : !root.eq.device ? "Aguardando a saída padrão do KDE…"
-                    : !root.eq.layout ? "Esta saída usa um mapa de canais sem suporte ao equalizador. O mixer continua disponível."
+                    : !root.eq.layout ? "Não foi possível identificar os canais da saída. O áudio segue direto e o mixer continua disponível."
                     : root.eq.pending >= 0 ? "Conectando o equalizador…"
                     : !root.eq.online ? "Filtro indisponível. A saída continua sob controle do KDE."
                     : "Pico alto. O limitador foi acionado."
             }
             GridLayout {
                 Layout.fillWidth: true
-                columns: main.width < 510 ? 2 : root.channels.length || 1
+                columns: Math.max(1, Math.min(root.names.length, main.width >= 540 ? 4 : main.width >= 270 ? 2 : 1))
                 uniformCellWidths: true
                 enabled: !root.changing
                 Repeater {
-                    model: root.channels.length
+                    model: root.names.length
                     delegate: C.Button {
                         id: speaker
                         required property int index
@@ -214,7 +215,8 @@ Item {
             }
             Hint {
                 Layout.fillWidth: true
-                text: root.eq.solo >= 0 ? "Ouvindo apenas " + root.names[root.eq.solo].toLowerCase() + ". Desmarque “Ouvir só esta” para ouvir todas."
+                text: root.eq.solo >= 0 ? "Ouvindo apenas " + (root.names[root.eq.solo] || "").toLowerCase() + ". Desmarque “Ouvir só esta” para ouvir todas."
+                    : root.dynamicMap ? (root.names.length === 1 ? "1 canal" : root.names.length + " canais independentes")
                     : root.route ? "Estéreo · esquerda e direita"
                     : "O canal central reproduz o áudio central da fonte."
             }
@@ -252,7 +254,7 @@ Item {
                             ctx.reset()
                             const g = root.eq.plot
                             if (!g?.curve?.length || width < 100) return
-                            const sub = root.selected === 3
+                            const sub = root.route === 0 && root.selected === 3
                             const left=33, right=width-20, top=10, bottom=height-24
                             const x = f => left + Math.log(f/20)/Math.log(sub ? 17.5 : 1000)*(right-left)
                             const y = db => top + (9-Math.max(-21,Math.min(9,db)))/30*(bottom-top)
@@ -425,6 +427,7 @@ Item {
                         Layout.fillWidth: true
                         spacing: root.gap
                         C.CheckBox {
+                            visible: !root.dynamicMap
                             text: root.route ? "Vincular EQ E/D" : "Vincular EQ das frontais"
                             checked: !!root.profile.link
                             nextCheckState: () => checkState
@@ -435,6 +438,7 @@ Item {
                             }
                         }
                         C.Button {
+                            visible: root.channels.length > 1
                             text: "Copiar EQ…"
                             icon.name: "edit-copy"
                             onClicked: { copyTarget.currentIndex=0; copyDialog.open() }
@@ -495,7 +499,7 @@ Item {
                             onClicked: root.send("tie",{value:checked})
                         }
                         C.CheckBox {
-                            visible: root.route !== 0
+                            visible: root.route !== 0 && !root.dynamicMap
                             text: "Trocar E/D"
                             checked: root.profile.flip?.[0] === true
                             onClicked: root.send("flip",{side:0,value:checked})

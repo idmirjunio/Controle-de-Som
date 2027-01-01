@@ -23,7 +23,7 @@ C.Dialog {
     readonly property bool wrongProfile: !!profileKey && profileKey !== eq?.key
     readonly property bool invalidTarget: detented && outputs.some(i => !allowed(i))
     readonly property bool canSave: !wrongProfile && !invalidTarget && channelId >= 0
-    readonly property var names: ["Esquerda","Direita","Central","Subwoofer"]
+    readonly property var names: eq.layout === "multi" ? eq.names : ["Esquerda","Direita","Central","Subwoofer"]
     readonly property var centers: [85,1000,6000]
     readonly property var profileNames: ({musica:"3.1", cinema:"3.1", verde:"Estéreo"})
     readonly property int gap: Kirigami.Units.smallSpacing
@@ -97,6 +97,7 @@ C.Dialog {
         outputs = next.sort((a,b) => a-b)
     }
     function allowed(i) {
+        if (i >= names.length) return true
         if (tone) {
             const used = (eq?.profile?.tone_knobs || []).filter(t => t.outputs.includes(i)).length
             const own = initial.scope === "tone" && (initial.outputs || []).includes(i)
@@ -110,8 +111,9 @@ C.Dialog {
         if (tone) {
             if (!allowed(i)) return "Limite de knobs"
             if (!(eq?.physical || []).includes(i)) return "Outro perfil"
-            const center = automatic.checked ? (category === 0 && i !== 3 ? 150 : centers[category]) : frequency.value/10
-            return formatHz(center) + " · até +" + (category===0 && i!==3 ? "1" : "3") + " dB"
+            const sub = eq.layout === "multi" ? eq.positions[i] === "LFE" : i === 3
+            const center = automatic.checked ? (category === 0 && !sub ? 150 : centers[category]) : frequency.value/10
+            return formatHz(center) + " · até +" + (category===0 && !sub ? "1" : "3") + " dB"
         }
         if (!(frequencies[band.currentIndex]?.outputs || []).includes(i)) return "Banda indisponível"
         const c = eq?.profile?.channels?.[i]
@@ -128,7 +130,7 @@ C.Dialog {
             ? "Cada caixa permite seis controles de faixa. Desmarque as caixas que atingiram o limite."
             : "Escolha outra frequência ou desmarque os canais com banda indisponível."
         if (!outputs.length) return "Sem canais selecionados, o knob fica livre para configurar depois."
-        if (tone) return "Os limites de reforço são compartilhados por caixa. O modo e a frequência são salvos em " + profileNames[profileKey] + "."
+        if (tone) return "Os limites de reforço são compartilhados por caixa. O modo e a frequência são salvos em " + (profileNames[profileKey] || eq.deviceTitle) + "."
         const linked = eq?.profile?.link && outputs.includes(0) !== outputs.includes(1)
         return "Os vínculos voltam a funcionar quando o canal e a frequência estiverem disponíveis."
             + (linked ? " As frontais estão vinculadas e serão ajustadas juntas." : "")
@@ -241,7 +243,7 @@ C.Dialog {
                 spacing: root.gap
                 C.Label { text: "Canais do equalizador"; font.bold: true }
                 Repeater {
-                    model: 4
+                    model: root.names.length
                     delegate: RowLayout {
                         id: row
                         required property int index

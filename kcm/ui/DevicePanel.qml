@@ -29,8 +29,9 @@ C.Frame {
     }
     function channelName(index) {
         const names = {"front-left":"Esquerda","front-right":"Direita","front-center":"Central","lfe":"Subwoofer",
-            "rear-left":"Traseira esquerda","rear-right":"Traseira direita","mono":"Mono","aux0":"Esquerda",
-            "aux1":"Direita","side-left":"Lateral esquerda","side-right":"Lateral direita"}
+            "rear-left":"Traseira esquerda","rear-right":"Traseira direita","mono":"Mono",
+            "side-left":"Lateral esquerda","side-right":"Lateral direita"}
+        if (channels[index]?.startsWith("aux")) return channels[index].toUpperCase()
         return names[channels[index]] || channels[index]
     }
     function channelKey(index, mute) {

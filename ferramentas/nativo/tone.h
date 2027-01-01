@@ -3,8 +3,7 @@
 #define SOM31_TONE_H
 #include <math.h>
 #include <string.h>
-#define TONE_SLOTS 6
-typedef struct { float gain,mode; double peak[5],detect[5]; } Tone;
+#include "multi.h"
 typedef struct { double x1,x2,y1,y2; } ToneHistory;
 typedef struct {
     ToneHistory detector,filter;

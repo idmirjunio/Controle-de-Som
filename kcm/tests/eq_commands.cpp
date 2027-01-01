@@ -119,11 +119,43 @@ int main(int argc, char **argv)
         eq.setDevice("outro","Outro","",{"aux0","aux1"});
         command("select",{{"value",1}});
         CHECK(state()["key"]=="verde" && channel(1)["bands"][0]["gain"]==-7);
+        const QStringList aux{"aux0","aux1","aux2","aux3"};
+        eq.setDevice("placa","AUX","",aux);
+        CHECK(state()["layout"]=="multi" && state()["positions"][3]=="AUX3");
+        CHECK(state()["names"][3]=="AUX3" && channel(3)["bands"].toArray().size()==11);
+        command("select",{{"value",3}});
+        command("band",{{"band",10},{"field","gain"},{"value",-6}});
+        CHECK(channel(0)["bands"][10]["gain"]==0);
+        command("copy",{{"value",2}});
+        CHECK(channel(2)["bands"][10]["gain"]==-6);
+        command("export",{{"path",exportFile}});
+        command("restore");
+        CHECK(channel(3)["bands"][10]["gain"]==0);
+        command("import",{{"path",exportFile}});
+        CHECK(channel(3)["bands"][10]["gain"]==-6);
+        eq.setDevice("outra","AUX","",aux);
+        CHECK(channel(3)["bands"][10]["gain"]==0);
+        eq.setDevice("placa","Mono","",{"mono"});
+        CHECK(state()["names"].toArray().size()==1 && state()["names"][0]=="Mono");
+        CHECK(!eq.command("link",{{"value",true}}).isEmpty());
+        CHECK(!eq.command("select",{{"value",1}}).isEmpty());
+        eq.setDevice("placa","Inválido","",{"aux0","aux0"});
+        CHECK(state()["layout"]=="");
+        eq.setDevice("placa","Inválido","",{"unknown"});
+        CHECK(state()["layout"]=="");
+        QStringList many;
+        for (int i=0; i<32; ++i) many.append("aux"+QString::number(i));
+        eq.setDevice("placa","32 canais","",many);
+        eq.setBindings({Object{{"id",7},{"knob_type","detented"},{"eq_binding",Object{{"hz",1000},{"outputs",Array{31}}}}}});
+        command("gain",{{"id",7},{"db",-8}});
+        CHECK(channel(31)["bands"][5]["gain"]==-8 && channel(3)["bands"][5]["gain"]==0);
         command("save");
     }
     {
         Equalizer next;
         next.start();
+        next.setDevice("placa","Renomeada","",{"aux0","aux1","aux2","aux3"});
+        CHECK(next.state().value("profile")["channels"][3]["bands"][10]["gain"]==-6);
         next.setDevice("fone","Fone","",{"front-left","front-right"});
         CHECK(next.state().value("profile")["channels"][1]["bands"][0]["gain"]==-7);
     }

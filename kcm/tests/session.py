@@ -39,13 +39,58 @@ def multi():return struct.unpack_from('=I',Path(os.environ['SOM31_PANEL']).read_
 def check_playback():
     # A link alone does not prove Pulse acknowledged stream creation. Send
     # 200 ms of silence and require both the drain and the DSP to progress.
-    panel=Path(os.environ['SOM31_PANEL']+('.verde' if state()['eq']['output'] else ''))
+    suffix={0:'',1:'.verde',4:'.multi'}[state()['eq']['output']]
+    panel=Path(os.environ['SOM31_PANEL']+suffix)
     def ticks():return struct.unpack_from('=I',panel.read_bytes(),8)[0]
     before=ticks()
     sp.run(['pacat','--playback','--client-name=Google Chrome','--stream-name=Playback',
             '--format=float32le','--rate=48000','--channels=2','--latency-msec=30'],
            input=bytes(9600*2*4),timeout=4,check=True)
     assert ticks()!=before, 'O áudio não passou pelo equalizador'
+def check_aux():
+    # Record after the filter, including the mapping at both PipeWire nodes.
+    import array, math
+    raw=['--format=float32le','--rate=48000','--latency-msec=30']
+    aux=['--channels=4','--channel-map=aux0,aux1,aux2,aux3']
+    def record(values):
+        data=array.array('f',(v*math.sin(i*math.pi/24) for i in range(14400) for v in values))
+        with (home/'aux.raw').open('wb') as out:
+            recorder=sp.Popen(['pw-record','--target','0','--properties','{ node.name=probe }',
+                '--raw','--format=f32','--latency=256','--channels=4','--channel-map=AUX0,AUX1,AUX2,AUX3','-'],stdout=out)
+            try:
+                until(lambda:'probe:input_AUX3' in sp.check_output(['pw-link','-i'],text=True))
+                for i in range(4):
+                    sp.check_call(['pw-link',f'aux4:monitor_AUX{i}',f'probe:input_AUX{i}'])
+                sp.run(['pacat','--playback',*raw,*(aux if len(values)==4 else ['--channels=2'])],
+                       input=data.tobytes(),timeout=4,check=True)
+                time.sleep(.15)
+            finally:
+                recorder.terminate()
+                recorder.wait(timeout=3)
+        samples=array.array('f',(home/'aux.raw').read_bytes())
+        # Compare steady peaks after the 40 ms transition.
+        start=next((i//4 for i,x in enumerate(samples) if abs(x)>1e-5),0)+4800
+        return [max(map(abs,samples[start*4+i:(start+4800)*4:4]),default=0) for i in range(4)]
+    cmd('eq.restore')
+    stereo=record([.1,.2])
+    native=record([.1,.2,.3,.4])
+    print('AUX / estéreo e quatro canais:',stereo,native,flush=True)
+    assert stereo[0]>.0001 and abs(stereo[1]/stereo[0]-2)<.05 and max(stereo[2:])<1e-6,stereo
+    assert native[0]>.0001 and all(abs(v/native[0]-i-1)<.05 for i,v in enumerate(native)),native
+    for selected in range(4):
+        cmd('eq.select',value=selected)
+        cmd('eq.band',band=5,field='gain',value=-6)
+        after=record([.1,.2,.3,.4])
+        assert all(abs(after[i]/native[i]-1)<.01 for i in range(4) if i!=selected),after
+        assert .48<after[selected]/native[selected]<.53,after
+        cmd('eq.flat')
+    cmd('eq.restore')
+    if os.environ.get('SOM31_PREVIEW_AUX'):
+        for width in (610,946):
+            shots=Path(os.environ['SHOTS'])/f'aux-{width}'
+            shots.mkdir(exist_ok=True)
+            sp.run(['build/bin/preview'],env=dict(os.environ,PREVIEW_WIDTH=str(width),SHOTS=str(shots)),
+                   timeout=15,check=True)
 ps=[]
 def play(name,count=2):
     p=sp.Popen(['pacat','--playback','--client-name',name,'--stream-name','Silencio','--channels',str(count),'--rate','48000'],stdin=open('/dev/zero','rb'))
@@ -149,15 +194,28 @@ try:
     until(lambda: linked('fone'))
     assert 'sink:virtual' not in state()['levels']
     print('Reconexão após remoção do destino OK',flush=True)
-    sp.check_call(['pw-cli','create-node','adapter','{ factory.name=support.null-audio-sink node.name=mono media.class=Audio/Sink audio.position=[ MONO ] object.linger=true }'])
-    until(lambda:'sink:mono' in state()['levels'])
-    pactl('set-default-sink','mono')
-    until(lambda:state()['eq']['device']=='mono' and not state()['eq']['online'])
-    assert pactl('get-default-sink').strip()=='mono'
-    assert 'som31.dsp' not in sp.check_output(['pw-link','-l'],text=True)
+    for name,positions in [
+        ('mono','MONO'), ('aux4','AUX0 AUX1 AUX2 AUX3'), ('quad','FL FR RL RR'),
+        ('twoone','FL FR LFE'), ('fiveone','FL FR RL RR FC LFE'),
+        ('sevenone','FL FR FC LFE RL RR SL SR'), ('auxpair','AUX0 AUX1'),
+        ('wide',' '.join('AUX'+str(i) for i in range(32)))]:
+        sp.check_call(['pw-cli','create-node','adapter',
+            '{ factory.name=support.null-audio-sink node.name='+name+
+            ' media.class=Audio/Sink audio.position=[ '+positions+' ] object.linger=true }'])
+        until(lambda:'sink:'+name in state()['levels'])
+        pactl('set-default-sink',name)
+        until(lambda:state()['eq']['device']==name and state()['eq']['online'])
+        eq=state()['eq']
+        assert eq['positions']==positions.split(),eq['positions']
+        assert len(eq['profile']['channels'])==len(positions.split())
+        links=sp.check_output(['pw-link','-l'],text=True)
+        for ch in positions.split():
+            assert 'som31.dsp:output_'+ch+'\n  |-> '+name+':playback_'+ch in links,links
+        check_playback()
+        if name=='aux4': check_aux()
+        print('Filtro ativo:',name,positions,flush=True)
     pactl('set-default-sink','fone')
     until(lambda:linked('fone'))
-    print('Saída mono preservada sem forçar um mapa estéreo OK',flush=True)
     pactl('set-default-sink','som31.eq')
     until(lambda:pactl('get-default-sink').strip()=='som31.eq')
     check_playback()

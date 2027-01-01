@@ -359,7 +359,7 @@ struct Session:QObject {
                 if(v.toBool()){
                     QSet<int> picked;
                     for(auto x:b["outputs"].toArray()){
-                        int o=x.toInt(-1);if(o<0||o>3||picked.contains(o))return "Destino inválido.";
+                        int o=x.toInt(-1);if(o<0||o>=32||picked.contains(o))return "Destino inválido.";
                         picked.insert(o);
                         if(b["scope"]=="tone"){
                             int count=0;for(const V t:view())if(t["id"]!=i&&t["knob_type"]=="detented"&&t["eq_binding"]["scope"]=="tone"&&t["eq_binding"]["outputs"].toArray().contains(o))count++;
@@ -463,6 +463,10 @@ struct Session:QObject {
             return {};
         }
         if(op.startsWith("mix."))return mix(part,args);
+        if(op=="midi.prepare"){
+            const auto current=eq.state();
+            return midi.command(part,{{"positions",current["layout"]=="multi" ? current["positions"] : V()}});
+        }
         if(op.startsWith("midi."))return midi.command(part,args);
         if(op.startsWith("player."))return player.command(part,args);
         return "Comando desconhecido.";
@@ -475,7 +479,7 @@ struct Session:QObject {
             int count=0;for(auto key:opts["bindings"].toObject().keys())if(key.startsWith("yt:"))count++;
             return encode({{"audio",audio.online},{"midi",m["connected"]},{"usb",m["serial"]},{"perfil",e["output"]},{"saida",e["device"]},
                            {"mixagem",profile["name"]},{"visivel",foreground},{"aba",page},{"canais",names},{"bandeja",false},
-                           {"filtro",e["online"]},{"pid",qint64(getpid())},{"youtube",yt},{"controladoras",int(m["ports"].toArray().size())},
+                           {"mapa",e["positions"]},{"filtro",e["online"]},{"pid",qint64(getpid())},{"youtube",yt},{"controladoras",int(m["ports"].toArray().size())},
                            {"wheels",p["scratch"]},{"botoes_youtube",count},{"nativo",true},{"controles",controls}});
         }
         if(cmd=="sair"){if(test)QTimer::singleShot(30,qApp,&QCoreApplication::quit);else command("pause",{});}

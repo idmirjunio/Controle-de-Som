@@ -185,7 +185,7 @@ struct Midi::Engine {
     void normalize();
     QString conflict(const QString &act,int k) const;
     void assign(const QString &act, int k);
-    QString prepare();
+    QString prepare(const Arr &positions);
     QString request(const QString &op,const Obj &a);
     void cancel() {learning.clear(); learnTimer.stop();}
     void rescan();
@@ -296,18 +296,27 @@ void Midi::Engine::assign(const QString &act,int k) {
     setController(editing,p);
 }
 
-QString Midi::Engine::prepare() {
+QString Midi::Engine::prepare(const Arr &positions) {
     if (mode()=="usb") return "Ative a entrada MIDI.";
     const int desired[]={code(1,false,2),code(2,false,2),code(1,false,1),code(2,false,1)};
     const QString labels[]={"Graves","Graves · Sub","Médios","Agudos"};
     Arr channels=profile["channels"].toArray(), order=profile["channel_order"].toArray(), targets;
     if (order.isEmpty()) for (int i=0;i<channels.size();++i) order.append(i);
-    int count[4]={};
+    int count[32]={};
+    Arr mainOutputs, subOutputs;
+    if (positions.isEmpty()) {
+        mainOutputs={0,1,2};
+        subOutputs={3};
+    } else {
+        if (positions.size()>32) return "Mapa de canais inválido.";
+        for (int i=0; i<positions.size(); ++i)
+            (positions[i]=="LFE" ? subOutputs : mainOutputs).append(i);
+    }
     Obj current=mixKeys(editing);
     for (const auto item:channels) {
         Obj c=item.toObject(),b=c["eq_binding"].toObject();
         if (c["knob_type"]!="detented" || b["scope"]!="tone" || (mode()=="midi_only" && !c["is_midi"].toBool())) continue;
-        for (const auto v:b["outputs"].toArray()) if (v.toInt(-1)>=0 && v.toInt()<4) count[v.toInt()]++;
+        for (const auto v:b["outputs"].toArray()) if (v.toInt(-1)>=0 && v.toInt()<32) count[v.toInt()]++;
     }
     for (int n=0;n<4;++n) {
         QString owner;
@@ -320,7 +329,7 @@ QString Midi::Engine::prepare() {
         }
         const QString error=conflict("vol:new",desired[n]);
         if (!error.isEmpty()) return error;
-        const Arr outputs=n==1?Arr{3}:Arr{0,1,2};
+        const Arr outputs=n==1 ? subOutputs : mainOutputs;
         for (const auto v:outputs) if (++count[v.toInt()]>6) return "Cada caixa aceita até seis knobs de faixa.";
         const int index=channels.size();
         const Obj eq{{"scope","tone"},{"category",qMax(0,n-1)},{"adaptive",true},{"auto",true},
@@ -428,7 +437,7 @@ QString Midi::Engine::request(const QString &op,const Obj &a) {
         }
         setBank(b);
     } else if (op=="prepare") {
-        const auto error=prepare();
+        const auto error=prepare(a["positions"].toArray());
         if (!error.isEmpty()) return error;
     } else if (op=="wheelDefaults") {
         const auto defaults=defaultWheels(c["device"].toString());

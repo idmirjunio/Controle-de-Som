@@ -15,7 +15,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-3}" --target all preview test-eq
 DESTDIR="$PWD/build/stage" cmake --install build --strip
 install -m 0755 "$SOM31_ENGINE_DIR/som31-filtro" build/stage/usr/bin/
-install -m 0644 "$SOM31_ENGINE_DIR"/{som31,som31st}.so build/stage/usr/bin/
+install -m 0644 "$SOM31_ENGINE_DIR"/{som31,som31st,som31multi}.so build/stage/usr/bin/
 case ${1:-build} in
     test)
         bash tests/category.sh

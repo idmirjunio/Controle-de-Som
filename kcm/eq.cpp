@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "eq.h"
+#include "../ferramentas/nativo/multi.h"
 #include <QDir>
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -30,7 +31,56 @@ const QStringList profiles{"musica", "verde", "rosa", "duplo"};
 const QString invalid = QStringLiteral("Perfil incompleto ou com valores fora dos limites.");
 const QString unavailable = QStringLiteral("Este ajuste não está disponível no perfil atual.");
 const QString rejected = QStringLiteral("Ajuste inválido.");
-const QStringList speakers{"Esquerda", "Direita", "Central", "Subwoofer"};
+constexpr int multiOutput = 4, maxProfileBytes = 8*1024*1024;
+static_assert(offsetof(MultiPanel,testing)==156 && sizeof(Tone)==88);
+
+// Pulse names, PipeWire positions and labels in the same order as the sink.
+struct Position { const char *pulse, *pw, *title; };
+constexpr Position positions[] = {
+    {"mono","MONO","Mono"}, {"front-left","FL","Esquerda"}, {"front-right","FR","Direita"},
+    {"front-center","FC","Central"}, {"lfe","LFE","Subwoofer"},
+    {"rear-left","RL","Traseira esquerda"}, {"rear-right","RR","Traseira direita"},
+    {"rear-center","RC","Traseira central"}, {"side-left","SL","Lateral esquerda"},
+    {"side-right","SR","Lateral direita"}, {"front-left-of-center","FLC","Frontal centro-esquerda"},
+    {"front-right-of-center","FRC","Frontal centro-direita"}, {"top-center","TC","Superior central"},
+    {"top-front-left","TFL","Superior frontal esquerda"}, {"top-front-right","TFR","Superior frontal direita"},
+    {"top-front-center","TFC","Superior frontal central"}, {"top-rear-left","TRL","Superior traseira esquerda"},
+    {"top-rear-right","TRR","Superior traseira direita"}, {"top-rear-center","TRC","Superior traseira central"}
+};
+
+QStringList channelMap(const QStringList &names)
+{
+    if (names.size()>SOM31_MAX_CHANNELS) return {};
+    QStringList result;
+    for (const auto &name : names) {
+        QString id;
+        for (auto pos : positions) if (name==pos.pulse) { id=pos.pw; break; }
+        if (name.startsWith("aux")) {
+            bool ok;
+            int i=name.mid(3).toInt(&ok);
+            if (ok && i>=0 && i<32 && name=="aux"+QString::number(i)) id=name.toUpper();
+        }
+        if (id.isEmpty() || result.contains(id)) return {};
+        result.append(id);
+    }
+    return result;
+}
+
+Array channelNames(const QStringList &map)
+{
+    Array names;
+    for (const auto &id : map) {
+        QString label=id;
+        for (auto pos : positions) if (id==pos.pw) { label=pos.title; break; }
+        names.append(label);
+    }
+    return names;
+}
+
+QString mapKey(const QString &device, const QStringList &map)
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(device)) + "/" + map.join(",");
+}
 
 QString settingsFile()
 {
@@ -41,23 +91,30 @@ QString pagePath(int output)
 {
     const auto runtime = qEnvironmentVariable("XDG_RUNTIME_DIR", "/run/user/" + QString::number(getuid()));
     const auto base = qEnvironmentVariable("SOM31_PANEL", runtime + "/som31/painel.bin");
+    if (output==multiOutput) return base+".multi";
     return output ? base + "." + profiles[output] : base;
 }
 
 // Keep existing knob assignments when importing the active legacy 3.1 profile.
 QString bindingKey(const Object &data, int output)
 {
+    if (output==multiOutput) return data["activeMap"].toString();
     return output ? profiles[output] : data["surroundBinding"].toString();
 }
 
 Object profileAt(const Object &data, int index)
 {
+    if (index==multiOutput) return data["maps"][bindingKey(data,index)].toObject();
     return index == 0 ? data["surround"].toObject() : data["stereo"][profiles[index]].toObject();
 }
 
 void putProfile(Object &data, int index, const Object &profile)
 {
-    if (index == 0) {
+    if (index==multiOutput) {
+        auto maps=data.value("maps").toObject();
+        maps[bindingKey(data,index)]=profile;
+        data["maps"]=maps;
+    } else if (index == 0) {
         data["surround"] = profile;
     } else {
         auto stereo = data.value("stereo").toObject();
@@ -73,9 +130,9 @@ Array defaultBands(int index, bool stereo)
         for (double f : {31.5, 63.})
             out.append(Object{{"freq",f}, {"gain",0}, {"q",1.4}, {"kind",0}, {"on",true}});
     }
-    for (double f : (index == 3 ? QList<double>{25,31.5,40,50,63,80,100,125}
+    for (double f : (!stereo && index == 3 ? QList<double>{25,31.5,40,50,63,80,100,125}
                                 : QList<double>{125,250,500,1000,2000,4000,8000,12000,16000})) {
-        out.append(Object{{"freq",f}, {"gain",0}, {"q",index == 3 ? 2.5 : 1.4}, {"kind",0}, {"on",true}});
+        out.append(Object{{"freq",f}, {"gain",0}, {"q",!stereo && index == 3 ? 2.5 : 1.4}, {"kind",0}, {"on",true}});
     }
     return out;
 }
@@ -93,6 +150,18 @@ Object newProfile(bool stereo, bool reverse = true)
     if (stereo) p["flip"] = Array{false,reverse};
     else p["tie"] = true;
     return p;
+}
+
+Object newMap(const QStringList &map)
+{
+    Array channels;
+    const auto flat=newProfile(true).value("channels")[0].toObject();
+    for (const auto &id : map) {
+        auto c=flat;
+        c["position"]=id;
+        channels.append(c);
+    }
+    return {{"link",false},{"channels",channels}};
 }
 
 void addStereo(Object &d)
@@ -126,23 +195,44 @@ bool validate(const Object &data)
     if (data["version"].toInt() != 2 || (data["surroundBinding"] != "musica" && data["surroundBinding"] != "cinema") || !data["swap"].isBool()
         || !data["reverse"].isBool() || !data["inverted"].isBool()
         || data["stereo"].toObject().size() != 3) return false;
-    for (int k = 0; k < profiles.size(); ++k) {
-        const Object p = profileAt(data,k);
+    if (data.contains("maps") && !data["maps"].isObject()) return false;
+    const auto maps=data["maps"].toObject();
+    const auto keys=maps.keys();
+    for (int k = 0; k < profiles.size()+keys.size(); ++k) {
+        const bool dynamic=k>=profiles.size();
+        const auto key=dynamic ? keys[k-profiles.size()] : QString();
+        const Object p = dynamic ? maps[key].toObject() : profileAt(data,k);
         const bool stereo = k != 0;
         const Array channels = p["channels"].toArray();
-        if (!p["link"].isBool() || channels.size() != (stereo ? 2 : 4)) return false;
+        if (!p["link"].isBool()) return false;
+        if (dynamic) {
+            if (channels.isEmpty() || channels.size()>SOM31_MAX_CHANNELS || p["link"].toBool()) return false;
+            QStringList ids;
+            for (const Value &c : channels) {
+                const auto id=c["position"].toString();
+                bool known=false;
+                for (auto pos : positions) if (id==pos.pw) known=true;
+                if (!known && (!id.startsWith("AUX") || channelMap({id.toLower()}).isEmpty())) return false;
+                if (ids.contains(id)) return false;
+                ids.append(id);
+            }
+            if (key.indexOf('/')<=0 || key.section('/',1)!=ids.join(",")) return false;
+        } else if (channels.size() != (stereo ? 2 : 4)) return false;
         if (p.contains("tone_knobs") && !p["tone_knobs"].isArray()) return false;
         const Array tones = p["tone_knobs"].toArray();
         if (tones.size() > 128) return false;
-        int counts[4]{};
+        int counts[SOM31_MAX_CHANNELS]{};
+        const int limit=dynamic ? int(channels.size()) : 4;
         for (const Value &t : tones) {
             if (!integer(t["category"],2) || !number(t["gain"],-12,3) || !number(t["freq"],20,20000)
                 || !number(t["q"],.1,16) || !t["adaptive"].isBool() || !t["auto"].isBool()
-                || !t["outputs"].isArray() || t["outputs"].toArray().size() > 4) return false;
+                || !t["outputs"].isArray() || t["outputs"].toArray().size() > limit) return false;
             for (const Value &i : t["outputs"].toArray())
-                if (!integer(i,3) || ++counts[i.toInt()] > toneSlots) return false;
+                if (!integer(i,limit-1) || ++counts[i.toInt()] > toneSlots) return false;
         }
-        if (stereo) {
+        if (dynamic) {
+            if (p.contains("flip") || p.contains("tie")) return false;
+        } else if (stereo) {
             const Array flip = p["flip"].toArray();
             if (flip.size() != 2 || !flip[0].isBool() || !flip[1].isBool()) return false;
         } else if (!p["tie"].isBool()) return false;
@@ -169,8 +259,9 @@ QString readFile(const QString &path, Object &result, bool *full = nullptr)
     QFile f(path);
     if (!QFileInfo(path).isFile()) return "Arquivo de perfil ausente.";
     if (!f.open(QIODevice::ReadOnly)) return f.errorString();
-    if (f.size() > 131072) return "Arquivo de perfil muito grande.";
-    auto data = QJsonDocument::fromJson(f.read(131073)).object();
+    if (f.size() > maxProfileBytes) return "Arquivo de perfil muito grande.";
+    auto data = QJsonDocument::fromJson(f.read(maxProfileBytes+1)).object();
+    data.remove("activeMap");
     if (full) *full = data.contains("stereo");
     if (data["version"].toInt() == 1) {
         const auto legacy = data.take("profiles").toArray();
@@ -190,8 +281,10 @@ QString saveFile(const QString &path, const Object &data)
 {
     if (!validate(data)) return invalid;
     QSaveFile f(path);
-    const QByteArray bytes = QJsonDocument(data).toJson(QJsonDocument::Compact);
-    if (bytes.size() > 131072) return "Arquivo de perfil muito grande.";
+    auto stored=data;
+    stored.remove("activeMap");
+    const QByteArray bytes = QJsonDocument(stored).toJson(QJsonDocument::Compact);
+    if (bytes.size() > maxProfileBytes) return "Arquivo de perfil muito grande.";
     if (!f.open(QIODevice::WriteOnly) || !f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
         || f.write(bytes) != bytes.size() || !f.commit()) return "Falha ao salvar. " + f.errorString();
     return {};
@@ -211,6 +304,12 @@ Array mapping(const Object &data)
 
 Array physical(const Object &data, int output)
 {
+    if (output==multiOutput) {
+        Array ids;
+        const auto count=profileAt(data,output)["channels"].toArray().size();
+        for (int i=0; i<count; ++i) ids.append(i);
+        return ids;
+    }
     if (!output) return {0,1,2,3};
     const Array map = mapping(data);
     Array result;
@@ -251,10 +350,7 @@ struct Channel {
     double gain, delay;
     Coeff biquads[11];
 };
-struct Tone {
-    float gain, mode;
-    Coeff peak, detector;
-};
+
 struct Surround {
     double reserved, swap, reverse, inverted;
     Channel ch[4];
@@ -325,7 +421,7 @@ double centerFrequency(int category, int speaker)
     return category == 0 ? (speaker == 3 ? 85. : 150.) : (category == 1 ? 1000. : 6000.);
 }
 
-void buildTones(Tone (&tones)[toneSlots], int speaker, const Array &list)
+void buildTones(Tone (&tones)[toneSlots], int speaker, const Array &list, int role)
 {
     double totals[3]{};
     for (const Value &t : list)
@@ -335,11 +431,16 @@ void buildTones(Tone (&tones)[toneSlots], int speaker, const Array &list)
         if (!t["outputs"].toArray().contains(speaker) || n >= toneSlots) continue;
         const int category = t["category"].toInt();
         double gain = t["gain"].toDouble();
-        if (gain>0) gain *= std::min(1.,toneLimit(category,speaker)/totals[category]);
-        const double f = t["auto"].toBool() ? centerFrequency(category,speaker) : t["freq"].toDouble();
+        if (gain>0) gain *= std::min(1.,toneLimit(category,role)/totals[category]);
+        const double f = t["auto"].toBool() ? centerFrequency(category,role) : t["freq"].toDouble();
         const double q = t["q"].toDouble();
         const int mode = int(t["adaptive"].toBool()) + 2*(category==0 && gain>0);
-        tones[n++] = Tone{float(gain),float(mode),biquad(Peak,f,q,gain),biquad(Detector,f,q)};
+        auto &tgt=tones[n++];
+        tgt.gain=float(gain);
+        tgt.mode=float(mode);
+        const auto peak=biquad(Peak,f,q,gain), detector=biquad(Detector,f,q);
+        std::copy(peak.begin(),peak.end(),tgt.peak);
+        std::copy(detector.begin(),detector.end(),tgt.detect);
     }
 }
 
@@ -348,26 +449,28 @@ void buildTones(Tone (&tones)[toneSlots], int speaker, const Array &list)
 struct Page {
     uchar *mem = nullptr;
     ino_t inode = 0;
+    int size = panelSize;
     ~Page(){ close(); }
     void close() {
-        if (mem) munmap(mem,panelSize);
+        if (mem) munmap(mem,size);
         mem = nullptr;
     }
     bool open(int output, bool init)
     {
         close();
+        size = output==multiOutput ? sizeof(MultiPanel) : panelSize;
         const QByteArray path = QFile::encodeName(pagePath(output));
         int fd = ::open(path.constData(), O_RDWR|O_NOFOLLOW|O_CLOEXEC|(init ? O_CREAT : 0),0600);
         if (fd<0) return false;
         struct stat st{};
         bool ok = !fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_uid==getuid()
-            && (init ? !ftruncate(fd,panelSize) : st.st_size==panelSize);
+            && (init ? !ftruncate(fd,size) : st.st_size==size);
         if (ok) {
-            auto ptr = mmap(nullptr,panelSize,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+            auto ptr = mmap(nullptr,size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
             if (ptr != MAP_FAILED) {
                 mem = static_cast<uchar *>(ptr);
                 inode = st.st_ino;
-                if (init) std::memset(mem+4,0,60);
+                if (init) std::memset(mem+4,0,size-4);
             }
         }
         ::close(fd);
@@ -384,6 +487,27 @@ struct Page {
         if (!mem) return;
         const Object p = profileAt(data,output);
         const Array channels = p["channels"].toArray();
+        if (output==multiOutput) {
+            MultiChannel params[SOM31_MAX_CHANNELS]{};
+            for (int i=0; i<channels.size(); ++i) {
+                const auto c=channels[i].toObject();
+                const auto cfg=buildChannel(c,i,solo);
+                auto &dest=params[i];
+                dest.gain=cfg.gain;
+                dest.delay=cfg.delay;
+                std::memcpy(dest.b,cfg.biquads,sizeof dest.b);
+                dest.lfe=c["position"]=="LFE";
+                buildTones(dest.tones,i,p["tone_knobs"].toArray(),dest.lfe ? 3 : 0);
+            }
+            const quint32 commit = (get(0)&0x7ffffffcu)+4;
+            set(0,commit-1);
+            auto *panel=reinterpret_cast<MultiPanel *>(mem);
+            panel->version=SOM31_MULTI_VERSION;
+            panel->count=channels.size();
+            std::memcpy(panel->channels,params,sizeof params);
+            set(0,commit);
+            return;
+        }
         Stereo stereo{};
         Surround surround{};
         if (output) {
@@ -402,7 +526,7 @@ struct Page {
         Tone layers[4][toneSlots]{};
         for (int i=0; i<ids.size(); ++i) {
             pins[i] = ids[i].toInt();
-            buildTones(layers[i],pins[i],p["tone_knobs"].toArray());
+            buildTones(layers[i],pins[i],p["tone_knobs"].toArray(),pins[i]);
         }
         const quint32 commit = (get(0)&0x7ffffffcu)+4;
         set(0,commit-1);
@@ -426,17 +550,22 @@ Object toneSetting(const Object &binding, const QString &key)
 bool syncBindings(Object &data, const QMap<int,Object> &bindings, const QList<int> &order)
 {
     bool changed = false;
-    for (int k=0; k<profiles.size(); k++) {
+    for (int k=0; k<profiles.size()+data.contains("activeMap"); k++) {
+        auto p = profileAt(data,k);
+        const int limit=k==multiOutput ? p["channels"].toArray().size() : 4;
         Array tones;
         for (int id : order) {
             const auto b = bindings.value(id);
             if (b["scope"] != "tone" || b["outputs"].toArray().isEmpty()) continue;
             auto t = toneSetting(b,bindingKey(data,k));
-            t["outputs"] = b["outputs"];
+            Array outputs;
+            for (const Value &id : b["outputs"].toArray())
+                if (integer(id,limit-1)) outputs.append(id);
+            if (outputs.isEmpty()) continue;
+            t["outputs"] = outputs;
             t["category"] = b["category"];
             tones.append(t);
         }
-        auto p = profileAt(data,k);
         if (p.value("tone_knobs").toArray() == tones) continue;
         p["tone_knobs"] = tones;
         putProfile(data,k,p);
@@ -467,6 +596,7 @@ Object gainInfo(const Object &data, int output, const Object &b)
     const auto k = output;
     const Object p = profileAt(data,k);
     const auto outputs = b["outputs"].toArray();
+    const int count=k==multiOutput ? p["channels"].toArray().size() : 4;
     bool available = false, mixed = false;
     double value = 0, maximum = 6;
     Array states;
@@ -474,12 +604,13 @@ Object gainInfo(const Object &data, int output, const Object &b)
         const auto selected = toneSetting(b,bindingKey(data,k));
         const auto enabled = physical(data,output);
         maximum = 0;
-        for (int i=0; i<4; ++i) {
+        for (int i=0; i<count; ++i) {
             if (!outputs.contains(i)) continue;
             const bool active = enabled.contains(i);
-            const auto limit = toneLimit(b["category"].toInt(),i);
+            const int role=k==multiOutput ? (p["channels"][i]["position"]=="LFE" ? 3 : 0) : i;
+            const auto limit = toneLimit(b["category"].toInt(),role);
             if (active) maximum = std::max(maximum,limit);
-            const double freq = selected["auto"].toBool() ? centerFrequency(b["category"].toInt(),i) : selected["freq"].toDouble();
+            const double freq = selected["auto"].toBool() ? centerFrequency(b["category"].toInt(),role) : selected["freq"].toDouble();
             states.append(Object{{"id",i},{"active",active},{"freq",freq},{"max",limit},{"adaptive",selected["adaptive"]}});
         }
         available = maximum > 0;
@@ -487,7 +618,7 @@ Object gainInfo(const Object &data, int output, const Object &b)
         value = std::min(maximum,selected["gain"].toDouble());
     } else {
         const auto found = targets(p,b);
-        for (int i=0; i<4; ++i) {
+        for (int i=0; i<count; ++i) {
             if (!outputs.contains(i) && !found.contains(i)) continue;
             const auto c = p["channels"][i];
             const auto band = c["bands"][found.value(i,-1)];
@@ -515,7 +646,8 @@ void setBands(Array &channels, int i, const Array &bands, bool link)
 Array catalog(const Object &data)
 {
     QMap<double,Array> byFreq;
-    for (int k=0; k<profiles.size(); ++k) {
+    const bool dynamic=data.contains("activeMap");
+    for (int k=dynamic ? multiOutput : 0; k<profiles.size()+dynamic; ++k) {
         const auto channels = profileAt(data,k).value("channels").toArray();
         for (int i=0; i<channels.size(); ++i)
             for (const Value &b : channels[i]["bands"].toArray()) {
@@ -547,13 +679,13 @@ Object plot(const Object &channel, int index)
     return {{"curve",curve},{"base",base},{"margin",filters.margin()}};
 }
 
-QByteArray testTone(int index, int channels)
+QByteArray testTone(int index, int channels, bool sub)
 {
     QByteArray result(sampleRate*2*channels*sizeof(float),0);
-    const double hz = index==3 ? 78 : 540;
+    const double hz = sub ? 78 : 540;
     for (int i=0; i<sampleRate*2; ++i) {
         const double seconds = double(i)/sampleRate;
-        float sample = float((index==3 ? .118 : .085)*std::sin(2*pi*hz*seconds)*std::pow(std::sin(pi*seconds*1.5),4));
+        float sample = float((sub ? .118 : .085)*std::sin(2*pi*hz*seconds)*std::pow(std::sin(pi*seconds*1.5),4));
         memcpy(result.data()+(channels*i+index)*sizeof(float),&sample,sizeof(float));
     }
     return result;
@@ -569,7 +701,7 @@ bool Equalizer::initializePanels()
     }
     if (!QDir().mkpath(QFileInfo(pagePath(0)).absolutePath(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner))
         return false;
-    for (int i=0; i<4; ++i) {
+    for (int i=0; i<=multiOutput; ++i) {
         Page page;
         if (!page.open(i,true)) {
             qWarning().noquote() << "Falha ao inicializar" << pagePath(i);
@@ -583,7 +715,8 @@ bool Equalizer::initializePanels()
 struct Equalizer::Impl {
     Equalizer &owner;
     Object data=defaults();
-    Page pages[4];
+    Page pages[multiOutput+1];
+    QStringList map;
     int output=0, selected=0, solo=-1;
     QString device, title, serial, layout;
     QProcess filter;
@@ -694,12 +827,31 @@ struct Equalizer::Impl {
         title=description.isEmpty() ? name : description;
         serial=id;
         layout.clear();
+        map=channelMap(channels);
+        data.remove("activeMap");
+        graphChannel={};
         channels.sort();
         if (channels==QStringList{"front-left","front-right"}) layout="stereo";
         else if (channels==QStringList{"aux0","aux1"}) layout="aux";
         else if (channels==QStringList{"front-center","front-left","front-right","lfe"}) layout="3.1";
-        // Reuse the existing stereo EQ bank without advertising a card profile.
-        output=layout=="3.1" ? 0 : 1;
+        if (layout=="3.1") map={"FL","FR","FC","LFE"};
+        else if (layout=="stereo") map={"FL","FR"};
+        else if (layout=="aux") map={"AUX0","AUX1"};
+        else if (!map.isEmpty()) {
+            layout="multi";
+            data["activeMap"]=mapKey(device,map);
+            if (profileAt(data,multiOutput).isEmpty()) putProfile(data,multiOutput,newMap(map));
+            auto next=data;
+            if (syncBindings(next,bindings,order)) {
+                if (validate(next)) data=next;
+                else Q_EMIT owner.notice("Verifique os controles de faixa deste mapa.");
+            }
+        }
+        output=layout=="3.1" ? 0 : layout=="multi" ? multiOutput : 1;
+        if (output==multiOutput && pages[output].mem) {
+            auto *panel=reinterpret_cast<MultiPanel *>(pages[output].mem);
+            std::fill_n(panel->output,SOM31_MAX_CHANNELS,0.f);
+        }
         selected=0;
         levels={};
         lastActive=-1000;
@@ -715,7 +867,9 @@ struct Equalizer::Impl {
             clips=pages[output].get(12);
             const auto dir=qEnvironmentVariable("SOM31_ENGINE_DIR",QCoreApplication::applicationDirPath());
             deadline.start(3500);
-            filter.start(dir+"/som31-filtro",{serial,layout});
+            QStringList args{serial,layout};
+            if (output==multiOutput) args.append(map);
+            filter.start(dir+"/som31-filtro",args);
         }
         Q_EMIT owner.changed();
     }
@@ -740,7 +894,7 @@ struct Equalizer::Impl {
     }
     void publish(bool all=false)
     {
-        for (int i=0; i<4; ++i)
+        for (int i=0; i<=multiOutput; ++i)
             if (all || i==output) pages[i].publish(routedData(),i,i==output ? solo : -1);
     }
     void update(bool persist, bool all=false)
@@ -761,14 +915,14 @@ struct Equalizer::Impl {
         const bool wasOnline=pages[0].mem;
         if (test) stopTest(false);
         for (auto &p : pages) p.close();
-        for (int i=0; i<4; ++i)
+        for (int i=0; i<=multiOutput; ++i)
             if (!pages[i].open(i,false)) {
                 for (auto &p : pages) p.close();
                 if (wasOnline) Q_EMIT owner.changed();
                 return;
             }
         if (hasMulti) pages[0].set(56,multi);
-        for (auto &p : pages) p.set(60,0);
+        for (auto &p : pages) p.set(p.size==panelSize ? 60 : offsetof(MultiPanel,testing),0);
         publish(true);
         Q_EMIT owner.changed();
     }
@@ -785,11 +939,11 @@ struct Equalizer::Impl {
         if (peak!=clips) { clips=peak; flash=now+1500; }
         if (tick!=lastTick) { lastTick=tick; lastActive=now; }
         const bool active=now-lastActive<280;
-        const Array map=output ? Array{0,1} : Array{0,1,2,3};
+        const int offset=output==multiOutput ? offsetof(MultiPanel,output) : 40;
         Array next;
-        for (const Value &i : map) {
+        for (int i=0; i<map.size(); ++i) {
             float mag=0;
-            if (active) memcpy(&mag,page.mem+40+i.toInt()*4,sizeof(float));
+            if (active) memcpy(&mag,page.mem+offset+i*4,sizeof(float));
             next.append(std::round(200*std::log10(std::max(1.e-5f,mag)))/10.);
         }
         if (levels!=next || active || now<flash+100) {
@@ -804,6 +958,7 @@ struct Equalizer::Impl {
             Object gains;
             for (int id : order) gains[QString::number(id)]=gainInfo(routedData(),output,bindings.value(id));
             snapshot = {{"output",output},{"key",bindingKey(data,output)},{"profile",p},
+                {"positions",Array::fromStringList(map)},{"names",channelNames(map)},
                 {"physical",physical(routedData(),output)},{"gains",gains},{"catalog",catalog(data)},
                 {"inverted",data["inverted"]},{"reverse",data["reverse"]},{"swap",data["swap"]},
                 {"selected",selected},{"solo",solo}};
@@ -811,7 +966,7 @@ struct Equalizer::Impl {
         auto result=snapshot;
         if (watching) {
             const auto c=profile().value("channels")[selected].toObject();
-            if (c!=graphChannel) { graph=plot(c,selected); graphChannel=c; }
+            if (c!=graphChannel) { graph=plot(c,output==multiOutput ? 0 : selected); graphChannel=c; }
             result["plot"]=graph;
         }
         result["levels"]=levels;
@@ -833,9 +988,12 @@ struct Equalizer::Impl {
         const auto c=profile().value("channels")[selected];
         if (!online() || c["mute"].toBool() || !c["level"].toDouble())
             return "Verifique a saída, o volume e o mudo desta caixa.";
-        const int count=output ? 2 : 6;
+        QStringList inputs=map;
+        if (!output) inputs.append({"RL","RR"});
+        if (layout=="aux") inputs={"FL","FR"};
+        const int count=inputs.size();
         test=new QProcess(&owner);
-        pages[output].set(60,1);
+        pages[output].set(output==multiOutput ? offsetof(MultiPanel,testing) : 60,1);
         pages[output].publish(routedData(),output,selected);
         QObject::connect(test,&QProcess::finished,&owner,[this](int code,QProcess::ExitStatus status) {
             stopTest(code!=0 || status!=QProcess::NormalExit);
@@ -845,8 +1003,8 @@ struct Equalizer::Impl {
         test->start("pw-play",{"--target",serial,"--properties",
             "{ node.dont-fallback=true node.dont-move=true node.name=som31.teste application.name=\"Teste de caixas\" }",
             "--raw","--format","f32","--channels",QString::number(count),"--rate","48000",
-            "--channel-map",output ? "FL,FR" : "FL,FR,FC,LFE,RL,RR","-"});
-        if (test) { test->write(testTone(selected,count)); test->closeWriteChannel(); }
+            "--channel-map",inputs.join(","),"-"});
+        if (test) { test->write(testTone(selected,count,map.value(selected)=="LFE")); test->closeWriteChannel(); }
         Q_EMIT owner.changed();
         return {};
     }
@@ -859,7 +1017,7 @@ struct Equalizer::Impl {
         QObject::disconnect(proc,nullptr,&owner,nullptr);
         if (proc->state()!=QProcess::NotRunning) proc->kill();
         proc->deleteLater();
-        pages[output].set(60,0);
+        pages[output].set(output==multiOutput ? offsetof(MultiPanel,testing) : 60,0);
         publish();
         if (error) Q_EMIT owner.notice("Não foi possível testar a caixa selecionada.");
         Q_EMIT owner.changed();
@@ -971,6 +1129,7 @@ QString Equalizer::command(QString op, Object args)
     if (d->test) return "Aguarde o fim do teste.";
     const Value value=args.value("value");
     const int idx=d->selected;
+    const bool dynamic=d->output==multiOutput;
     const bool stereo=d->output!=0;
     if (op=="gain") return d->gain(args);
     if (op=="test") return d->startTest();
@@ -991,6 +1150,10 @@ QString Equalizer::command(QString op, Object args)
         bool full=false;
         if (auto error=readFile(path,imported,&full); !error.isEmpty()) return error;
         auto next=d->data;
+        auto maps=next.value("maps").toObject();
+        const auto incoming=imported.value("maps").toObject();
+        for (auto it=incoming.begin(); it!=incoming.end(); ++it) maps[it.key()]=it.value();
+        if (!maps.isEmpty()) next["maps"]=maps;
         next["surround"]=imported.value("surround");
         next["surroundBinding"]=imported.value("surroundBinding");
         if (full) {
@@ -1041,12 +1204,12 @@ QString Equalizer::command(QString op, Object args)
         d->update(false);
         return {};
     } else if (op=="restore") {
-        auto replacement=newProfile(stereo);
-        if (stereo) replacement["flip"]=p.value("flip");
+        auto replacement=dynamic ? newMap(d->map) : newProfile(stereo);
+        if (stereo && !dynamic) replacement["flip"]=p.value("flip");
         p=replacement;
         channels=p.value("channels").toArray();
         d->solo=-1;
-    } else if (op=="flip" && stereo && integer(args.value("side"),1)) {
+    } else if (op=="flip" && stereo && !dynamic && integer(args.value("side"),1)) {
         auto flip=p.value("flip").toArray();
         flip[args.value("side").toInt()]=value;
         p["flip"]=flip;
@@ -1084,13 +1247,13 @@ QString Equalizer::command(QString op, Object args)
             bands[j]=b;
         }
         setBands(channels,idx,bands,p.value("link").toBool());
-    } else if (op=="link" && value.isBool()) {
+    } else if (op=="link" && !dynamic && value.isBool()) {
         p["link"]=value;
         const int source=idx<2 ? idx : 0;
         if (value.toBool()) setBands(channels,1-source,channels.at(source)["bands"].toArray(),false);
     } else if (op=="copy") {
         const int out=args.value("output").toInt(d->output);
-        if (out<0 || out>=4 || (out!=0)!=stereo) return rejected;
+        if (dynamic ? out!=multiOutput : (out<0 || out>=4 || (out!=0)!=stereo)) return rejected;
         const int dest=out;
         auto target=profileAt(next,dest);
         auto others=target.value("channels").toArray();

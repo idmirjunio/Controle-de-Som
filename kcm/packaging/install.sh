@@ -40,7 +40,7 @@ fi
 out=$(pactl get-default-sink)
 old=$(jq -r '.active_profile' "$HOME/.config/som31/mixer/config.json")
 lib="sdk/usr/lib/$(gcc -print-multiarch)/libQt6WebSockets.so.6"
-for f in som31-init som31-ctrl som31-filtro som31.so som31st.so; do install -m 0700 "$stage/bin/$f" "$app/nativo/$f.new"; done
+for f in som31-init som31-ctrl som31-filtro som31.so som31st.so som31multi.so; do install -m 0700 "$stage/bin/$f" "$app/nativo/$f.new"; done
 if [[ -e "$lib" ]];then install -m 0600 "$lib" "$app/nativo/libQt6WebSockets.so.6.new"; fi
 failed(){
     trap - ERR INT TERM
@@ -62,7 +62,7 @@ if [[ -f "$backup/som31.service" ]]; then
     mv "$unit/som31.service" "$backup/retired.service"
     if [[ -f "$app/som31-perfis" ]]; then mv "$app/som31-perfis" "$backup/"; fi
 fi
-for f in som31-init som31-ctrl som31-filtro som31.so som31st.so libQt6WebSockets.so.6; do
+for f in som31-init som31-ctrl som31-filtro som31.so som31st.so som31multi.so libQt6WebSockets.so.6; do
     if [[ -f "$app/nativo/$f.new" ]]; then mv -f "$app/nativo/$f.new" "$app/nativo/$f"; fi
 done
 install -m 0644 packaging/som31-controle.service "$unit/"

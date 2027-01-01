@@ -17,10 +17,18 @@ Em janelas estreitas, selecione a página na lista superior. Durante o aprendiza
 - O KDE carrega o plugin C++ e QML `kcm_som31` na janela das Configurações do Sistema. O plugin usa o socket privado `$XDG_RUNTIME_DIR/som31/controle.sock`.
 - `som31-controle.service` inicia com a sessão gráfica do KDE e executa um único controlador C++/Qt, `som31-ctrl --serve`. Ele aguarda o PipeWire Pulse e a saída padrão, controla MIDI via ALSA, porta serial e player, e detecta fontes multicanal. Em **Sessão**, a opção **Ativar controles ao entrar no KDE** define se o mixer e as controladoras começam ativos ou em pausa. O serviço mantém a detecção de saídas e o equalizador nos dois casos.
 - O Master e o equalizador acompanham a saída padrão do KDE, física ou virtual. A lista em **Equalizador → Saída do KDE** mostra as saídas existentes. Escolher outra saída nessa lista também muda o padrão do sistema. O Som31 respeita o perfil da placa e os canais anunciados pelo dispositivo.
-- `som31-init` prepara a memória dos filtros. O controlador liga `som31-filtro` à saída selecionada pelo número de série do PipeWire. O WirePlumber encaminha o áudio pelo equalizador em estéreo, AUX0/AUX1 e 3.1 com canais identificados. Nos demais mapas, o mixer continua funcionando e o áudio segue direto.
+- `som31-init` prepara a memória dos filtros. O controlador liga `som31-filtro` à saída selecionada pelo número de série do PipeWire. O filtro aceita de 1 a 32 posições distintas anunciadas pelo PulseAudio, incluindo mono, AUX, quadrifônico, 2.1, 5.1 e 7.1. O equalizador só aparece conectado depois que cada porta está ligada à posição correspondente no destino. Se faltarem posições, houver duplicatas ou a ligação falhar, o áudio segue direto e o mixer continua disponível.
 - Para que o Chrome e outros clientes Pulse consigam iniciar a reprodução, o filtro recebe áudio como uma saída virtual de baixa prioridade. Ele pode aparecer no `pactl` ou em outros mixers como **Equalizador Som31** (`som31.eq`). Mantenha a saída desejada como padrão do KDE. O KCM exclui o próprio filtro e a saída temporária `auto_null` da lista de destinos.
 - O canal associado à antiga placa passa a controlar o Master. O EQ usa os ajustes de estéreo antes chamados de verde e os de 3.1 nos respectivos mapas. Os outros ajustes permanecem no arquivo de perfis para compatibilidade.
 - Os ajustes e mapeamentos permanecem em `~/.config/som31`. O Python 3 é usado nos testes e na atualização da extensão Wheels durante a instalação. O serviço e a interface são nativos.
+
+## Equalização por canal
+
+Em mapas novos, cada posição tem 11 bandas, ganho, atraso, polaridade, mudo, solo, teste e medidor próprios. A aba Equalizador mostra os canais na ordem anunciada. Em uma placa com AUX0 a AUX3, o estéreo usa o primeiro par. Os demais canais podem receber sinais independentes. AUX3 não indica um subwoofer. A identificação do subwoofer vem da posição LFE.
+
+O controlador guarda os novos perfis em `perfis.json` por nome da saída e mapa ordenado. Salvar, restaurar e copiar bandas atuam no perfil selecionado. A exportação inclui todos os mapas e a importação mantém os mapas ausentes no arquivo. O estéreo e o par AUX0/AUX1 continuam usando o perfil verde. A combinação FL, FR, FC e LFE mantém o processamento 3.1 especializado.
+
+O campo `mapa` do comando `som31-ctrl estado` lista as posições do equalizador. Para conferir as ligações, execute `pw-link -l` e procure as saídas de `som31.dsp`.
 
 ## YouTube Music e Wheels
 
